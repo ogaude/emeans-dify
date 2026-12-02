@@ -1,15 +1,18 @@
 # Marketplace readiness (langgenius/dify-plugins)
 
-Status: submitted 2026-12-02 from the fork `ogaude/dify-plugins`, one package per PR:
-https://github.com/langgenius/dify-plugins/pull/4081 (`emeans_tools` 0.1.5) and
-https://github.com/langgenius/dify-plugins/pull/4082 (`emeans_diversity` 0.1.1), both labelled
-`risk: medium`. The packages are the v1.0 release assets
-(https://github.com/ogaude/emeans-dify/releases/tag/v1.0). The Marketplace pre-check and governance
-workflows wait for a maintainer to approve runs from a first-time contributor. This file records
+Status: update in review. Submitted 2026-12-02 from the fork `ogaude/dify-plugins`, one package per PR:
+https://github.com/langgenius/dify-plugins/pull/4081 (`emeans_tools`, now 0.1.6) and
+https://github.com/langgenius/dify-plugins/pull/4082 (`emeans_diversity`, now 0.1.2), both labelled
+`risk: medium`. The first submission (tools 0.1.5, diversity 0.1.1) carried the v1.0 release assets
+(https://github.com/ogaude/emeans-dify/releases/tag/v1.0); the Marketplace pre-check then failed
+two blocking checks on both PRs, fixed in 0.1.6 and 0.1.2 (see Review round 1). The rebuilt
+packages are `dist/emeans_tools-0.1.6.difypkg` (158439 bytes) and
+`dist/emeans_diversity-0.1.2.difypkg` (135034 bytes); the PR branches have not been updated yet. This file records
 what was checked before submitting. The Marketplace signs packages on upload; community authors never
 sign themselves, so no signing step belongs in the PR.
 
-Checks were run on 2026-12-02 against packages built by `scripts/package_plugin.sh` (dify CLI
+The checks below were run on 2026-12-02 against the earlier versions (tools 0.1.5, diversity
+0.1.1; see Review round 1 for the re-run on the new ones), built by `scripts/package_plugin.sh` (dify CLI
 0.6.16, the latest plugin-daemon release, sha256-pinned to the digest GitHub publishes):
 `dist/emeans_tools-0.1.5.difypkg` and `dist/emeans_diversity-0.1.1.difypkg`. The governance scripts of the `langgenius/dify-plugins`
 clone in `.refs/` were read first (stdlib only, no network), copied to a scratch directory and
@@ -37,7 +40,7 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 (`check_manifest_tags.py`, `check_packaging_rules.py`, `check_near_duplicates.py`).
 `check_manifest_tags.py` does not accept `--summary-file`; the other two do.
 
-## Checklist: emeans_tools (version 0.1.5)
+## Checklist: emeans_tools (version 0.1.5, evidence for the first submission)
 
 | Rule | Status | Evidence or action |
 |------|--------|--------------------|
@@ -54,7 +57,7 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 | Package decodes with the dify CLI | Pass | C2 with 0.6.16, the release the Marketplace CI downloads |
 | Size under 50 MB | Pass | C1: 158 KB |
 | No forbidden files (.env, VCS data, venvs, caches, IDE files, binaries) | Pass | C8; `.difyignore` also excludes `tests/` and `*.pem` |
-| Dependencies minimal, no URL or VCS installs | Pass | `pyproject.toml`: `dify_plugin~=0.11.1`, `httpx>=0.28.1` |
+| Dependencies minimal, no URL or VCS installs | Pass | `pyproject.toml`: `dify_plugin~=0.11.1`, `httpx>=0.28.1` (0.1.5; since 0.1.6 `>=0.11.1,<0.12` and `>=0.28.1,<1`) |
 | Version not already published | Pass | C10: the plugin is not on the Marketplace yet |
 | Plugin installs in the Marketplace CI (`test-plugin-install.py`) | Pass | C11; also runs in this repo's CI `package` job |
 | Manifest `repo:` field | Pass | `repo: https://github.com/ogaude/emeans-dify`; C7 |
@@ -62,7 +65,7 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 | Risk level | Pass | Medium: sends user content to a user-configured endpoint; timeouts (5 s connect, 60 s response), sanitised errors, http/https only, no redirects |
 | Packaging in the PR: one `.difypkg` per PR | Pass | one package per plugin, two PRs (see below) |
 
-## Checklist: emeans_diversity (version 0.1.1)
+## Checklist: emeans_diversity (version 0.1.1, evidence for the first submission)
 
 | Rule | Status | Evidence or action |
 |------|--------|--------------------|
@@ -86,6 +89,34 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 | README in zh_Hans (`readme/README_zh_Hans.md`) | Pass | C7, C8, C9 |
 | Risk level | Pass | Medium: query and chunk text go to a user-configured embedding endpoint and optional upstream rerank endpoint; timeouts, sanitised errors, http/https only |
 
+## Review round 1 (2026-12-02)
+
+The Marketplace "Pre Check Plugin" workflow failed two blocking checks on both PRs:
+`manifest_metadata` (the manifest had no `contact`) and `package_dependencies` (`dify_plugin~=0.11.1`
+gives the toolkit no readable lower bound). Neither was caught by C1 to C11, which did not run the
+toolkit validator.
+
+Fixes: `contact: ogaude.code@proton.me` in both manifests; runtime dependencies written as
+`dify_plugin>=0.11.1,<0.12` and `httpx>=0.28.1,<1` (resolved versions in `uv.lock` unchanged). Versions
+bumped to tools 0.1.6 and diversity 0.1.2 because 0.1.5 and 0.1.1 are published v1.0 release assets
+with different bytes. Tests in each `tests/test_manifest.py` guard the contact and the ranges.
+
+| Id | Command | Result |
+|----|---------|--------|
+| C12 | `scripts/marketplace_install_check.sh dist/emeans_tools-0.1.6.difypkg dist/emeans_diversity-0.1.2.difypkg` (runs the toolkit `validate-difypkg.py` at commit 83ee707c1dde758678f94a311f15b42d74f8c402, then the install test) | exit 0: 0 blocking failures and install test PASS for both |
+| C13 | the same script on `dist/emeans_tools-0.1.5.difypkg` | exit 1: `manifest_metadata` missing `contact` and `package_dependencies` `dify_plugin~=0.11.1`, the two failures the reviewer reported |
+
+Warnings only (non-blocking): dev-group `pytest>=9` and `ruff>=0.17` have no upper bound (not shipped);
+`tiktoken` flagged by the secrets scan (an SDK dependency name); diversity `python_safety` return-value
+notes and an `access_domains` note for `api.jina.ai`, which appears in a provider default value.
+
+New packages:
+
+| Package | Bytes | sha256 |
+|---------|-------|--------|
+| `dist/emeans_tools-0.1.6.difypkg` | 158439 | `a56481f758c5e56c6654480a234dd5d0c7e60e2ba0af8bad0371f701c70158f4` |
+| `dist/emeans_diversity-0.1.2.difypkg` | 135034 | `ff5e1566028c29fbfad9d856f26e2a736ef46904c02c204029e747dd11a93ed7` |
+
 ## Expected warnings
 
 The near-duplicate check (`check_near_duplicates.py`) can warn (never block) when two packages share a source skeleton at
@@ -108,7 +139,7 @@ into the PR:
   re-checked with the dify CLI 0.6.16 (C1 to C10).
 - Done 2026-12-02: the Marketplace install test reproduced locally and in CI (C11).
 - Submitted 2026-12-02: PRs #4081 and #4082 (see Status).
-- If either package changes again, bump its manifest version and re-run C1 to C11.
+- If either package changes again, bump its manifest version and re-run C1 to C12.
 
 ## PR steps (NOT EXECUTED)
 
