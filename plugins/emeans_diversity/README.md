@@ -5,6 +5,11 @@ repeating one. It embeds the query and the retrieved chunks with your own embedd
 scores them by cosine similarity, and asks your own e-means sidecar to pick a diverse subset.
 Nothing leaves your infrastructure. e-means is Meta's spherical clustering method.
 
+### What's new in 0.1.2
+
+- The manifest now lists a support contact.
+- The `dify_plugin` requirement is written as `>=0.11.1,<0.12` and `httpx` as `>=0.28.1,<1`, so the Marketplace validator can read the version range. No behaviour change.
+
 ### What's new in 0.1.1
 
 - The README and PRIVACY.md now state that the optional upstream rerank endpoint also receives the query and chunk text, and that its API key is stored like the other two keys.

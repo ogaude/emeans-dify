@@ -6,6 +6,11 @@
 - **e-means 聚类**（e-means Cluster）和 **e-means 聚类（父子）**（e-means Cluster (parent-child)）：按主题对文本块分组，重新排序或只保留代表文本块。
 - **e-means 多样化**（e-means Diversify）：在 Chatflow 中保留覆盖不同主题的检索结果。
 
+### 0.1.6 新变化
+
+- manifest 中新增了支持联系邮箱。
+- `dify_plugin` 的依赖写为 `>=0.11.1,<0.12`，`httpx` 写为 `>=0.28.1,<1`，以便 Marketplace 校验器读取版本范围。功能无变化。
+
 ### 0.1.5 新变化
 
 - 每个工具以及凭据校验在结束时都会主动关闭与侧车服务的连接，而不再交给垃圾回收处理。

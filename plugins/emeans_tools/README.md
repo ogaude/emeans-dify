@@ -9,6 +9,11 @@ use. Nothing leaves your infrastructure.
   keep representatives.
 - **e-means Diversify**: keep retrieval results that cover different topics in a chatflow.
 
+### What's new in 0.1.6
+
+- The manifest now lists a support contact.
+- The `dify_plugin` requirement is written as `>=0.11.1,<0.12` and `httpx` as `>=0.28.1,<1`, so the Marketplace validator can read the version range. No behaviour change.
+
 ### What's new in 0.1.5
 
 - Every tool and the credential check now close their sidecar connection when they finish, instead of leaving it to garbage collection.

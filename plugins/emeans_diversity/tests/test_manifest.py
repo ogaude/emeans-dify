@@ -1,3 +1,5 @@
+import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -54,7 +56,7 @@ def i18n_objects(node, path=""):
 def test_manifest_fields():
     m = MANIFEST
     assert m["author"] == "ogaude" and m["name"] == "emeans_diversity"
-    assert str(m["version"]) == "0.1.1" and m["type"] == "plugin"
+    assert str(m["version"]) == "0.1.2" and m["type"] == "plugin"
     assert m["meta"]["runner"] == {"language": "python", "version": "3.12", "entrypoint": "main"}
     assert m["meta"]["minimum_dify_version"] == "1.9.0"
     assert m["tags"] == ["rag"]
@@ -147,3 +149,19 @@ def test_upstream_fields():
     assert shows(model) == ["cohere"]
     for f in urls + keys + [model]:
         assert f["show_on"][0]["variable"] == "upstream_protocol" and not f["required"]
+
+
+def test_manifest_contact():
+    contact = MANIFEST["contact"]
+    assert re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", contact)
+    assert contact == "ogaude.code@proton.me"
+
+
+def test_runtime_dependency_ranges():
+    deps = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "dependencies"
+    ]
+    (dify,) = [d for d in deps if d.startswith("dify_plugin")]
+    assert ">=" in dify and "<" in dify and "~=" not in dify
+    for dep in deps:
+        assert "<" in dep and "~=" not in dep, dep

@@ -1,6 +1,7 @@
-version: 0.1.5
+version: 0.1.6
 type: plugin
 author: ogaude
+contact: ogaude.code@proton.me
 name: emeans_tools
 label:
   en_US: e-means Tools

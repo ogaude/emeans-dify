@@ -1,6 +1,7 @@
-version: 0.1.1
+version: 0.1.2
 type: plugin
 author: ogaude
+contact: ogaude.code@proton.me
 name: emeans_diversity
 label:
   en_US: e-means Diversity Rerank
