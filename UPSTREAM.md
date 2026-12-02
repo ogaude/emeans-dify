@@ -1,9 +1,12 @@
 # Marketplace readiness (langgenius/dify-plugins)
 
-Status: nothing has been submitted to the Marketplace. The source repository is public at
-https://github.com/ogaude/emeans-dify; no fork of `langgenius/dify-plugins`, branch, pull request or
-issue exists there. This file records what passes today and what is left, so the owner can decide
-when to submit. The Marketplace signs packages on upload; community authors never
+Status: submitted 2026-12-02 from the fork `ogaude/dify-plugins`, one package per PR:
+https://github.com/langgenius/dify-plugins/pull/4081 (`emeans_tools` 0.1.5) and
+https://github.com/langgenius/dify-plugins/pull/4082 (`emeans_diversity` 0.1.1), both labelled
+`risk: medium`. The packages are the v1.0 release assets
+(https://github.com/ogaude/emeans-dify/releases/tag/v1.0). The Marketplace pre-check and governance
+workflows wait for a maintainer to approve runs from a first-time contributor. This file records
+what was checked before submitting. The Marketplace signs packages on upload; community authors never
 sign themselves, so no signing step belongs in the PR.
 
 Checks were run on 2026-12-02 against packages built by `scripts/package_plugin.sh` (dify CLI
@@ -104,7 +107,7 @@ into the PR:
   "What's new" entry for each submitted version (tools 0.1.5, diversity 0.1.1), rebuilt and
   re-checked with the dify CLI 0.6.16 (C1 to C10).
 - Done 2026-12-02: the Marketplace install test reproduced locally and in CI (C11).
-- Nothing left before submitting except the owner's go for the two PRs.
+- Submitted 2026-12-02: PRs #4081 and #4082 (see Status).
 - If either package changes again, bump its manifest version and re-run C1 to C11.
 
 ## PR steps (NOT EXECUTED)
