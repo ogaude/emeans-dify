@@ -209,6 +209,9 @@ jobs:
         run: bash scripts/package_plugin.sh emeans_tools
       - name: package emeans_diversity
         run: bash scripts/package_plugin.sh emeans_diversity
+      # the Marketplace pre-check's install test (requirements.txt + serverless start on :8080)
+      - name: Marketplace install test
+        run: bash scripts/marketplace_install_check.sh dist/*.difypkg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: difypkg

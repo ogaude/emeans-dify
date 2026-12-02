@@ -28,6 +28,7 @@ so the scratch corpus holds only our two packages; the real Marketplace corpus w
 | C8 | zip listing of each package (all entries, sizes, forbidden names) | 32 and 25 files, 498206 and 445025 bytes uncompressed, no forbidden entries |
 | C9 | `.tools/dify-0.6.16 plugin readme list <plugin>` | en_US and zh_Hans available for both |
 | C10 | `GET https://marketplace.dify.ai/api/v1/plugins/ogaude/<plugin>` | 404 for both (not published; a published plugin such as `langgenius/openai` returns its record) |
+| C11 | `scripts/marketplace_install_check.sh dist/*.difypkg` (the Marketplace install test: `requirements.txt` into a Python 3.12 venv, serverless start, toolkit `test-plugin-install.py` at a pinned commit) | PASS for both; a package with a broken `main.py` FAILs |
 
 The three governance scripts live in `.refs/dify-plugins/.github/scripts/governance/`
 (`check_manifest_tags.py`, `check_packaging_rules.py`, `check_near_duplicates.py`).
@@ -52,7 +53,7 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 | No forbidden files (.env, VCS data, venvs, caches, IDE files, binaries) | Pass | C8; `.difyignore` also excludes `tests/` and `*.pem` |
 | Dependencies minimal, no URL or VCS installs | Pass | `pyproject.toml`: `dify_plugin~=0.11.1`, `httpx>=0.28.1` |
 | Version not already published | Pass | C10: the plugin is not on the Marketplace yet |
-| Plugin installs in the Marketplace CI (`test-plugin-install.py`) | Open | runs only in the Marketplace pre-check (the package ships a generated `requirements.txt`, so the step is not skipped); not run locally. The packaged plugin did install and run in a local Dify 1.20.0 (`docs/e2e/`) |
+| Plugin installs in the Marketplace CI (`test-plugin-install.py`) | Pass | C11; also runs in this repo's CI `package` job |
 | Manifest `repo:` field | Pass | `repo: https://github.com/ogaude/emeans-dify`; C7 |
 | README in zh_Hans (`readme/README_zh_Hans.md`) | Pass | C7, C8, C9; also counts toward `verified: true`, which the Marketplace sets, not the author |
 | Risk level | Pass | Medium: sends user content to a user-configured endpoint; timeouts (5 s connect, 60 s response), sanitised errors, http/https only, no redirects |
@@ -77,7 +78,7 @@ The three governance scripts live in `.refs/dify-plugins/.github/scripts/governa
 | No forbidden files | Pass | C8; `.difyignore` excludes `tests/` and `*.pem` |
 | Dependencies minimal, no URL or VCS installs | Pass | `pyproject.toml` pins only the SDK and httpx |
 | Version not already published | Pass | C10: the plugin is not on the Marketplace yet |
-| Plugin installs in the Marketplace CI (`test-plugin-install.py`) | Open | runs only in the Marketplace pre-check (the package ships a generated `requirements.txt`, so the step is not skipped); not run locally. The packaged plugin did install and run in a local Dify 1.20.0 (`docs/e2e/`) |
+| Plugin installs in the Marketplace CI (`test-plugin-install.py`) | Pass | C11; also runs in this repo's CI `package` job |
 | Manifest `repo:` field | Pass | `repo: https://github.com/ogaude/emeans-dify`; C7 |
 | README in zh_Hans (`readme/README_zh_Hans.md`) | Pass | C7, C8, C9 |
 | Risk level | Pass | Medium: query and chunk text go to a user-configured embedding endpoint and optional upstream rerank endpoint; timeouts, sanitised errors, http/https only |
@@ -102,8 +103,9 @@ into the PR:
 - Done 2026-12-02: `repo:` in both manifests, `readme/README_zh_Hans.md` in both packages, a
   "What's new" entry for each submitted version (tools 0.1.5, diversity 0.1.1), rebuilt and
   re-checked with the dify CLI 0.6.16 (C1 to C10).
-- Left: the Marketplace's own install test runs only in its pre-check workflow.
-- If either package changes again, bump its manifest version and re-run C1 to C10.
+- Done 2026-12-02: the Marketplace install test reproduced locally and in CI (C11).
+- Nothing left before submitting except the owner's go for the two PRs.
+- If either package changes again, bump its manifest version and re-run C1 to C11.
 
 ## PR steps (NOT EXECUTED)
 
