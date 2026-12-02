@@ -54,7 +54,7 @@ def i18n_objects(node, path=""):
 def test_manifest_fields():
     m = MANIFEST
     assert m["author"] == "ogaude" and m["name"] == "emeans_diversity"
-    assert str(m["version"]) == "0.1.0" and m["type"] == "plugin"
+    assert str(m["version"]) == "0.1.1" and m["type"] == "plugin"
     assert m["meta"]["runner"] == {"language": "python", "version": "3.12", "entrypoint": "main"}
     assert m["meta"]["minimum_dify_version"] == "1.9.0"
     assert m["tags"] == ["rag"]

@@ -5,6 +5,11 @@ repeating one. It embeds the query and the retrieved chunks with your own embedd
 scores them by cosine similarity, and asks your own e-means sidecar to pick a diverse subset.
 Nothing leaves your infrastructure. e-means is Meta's spherical clustering method.
 
+### What's new in 0.1.1
+
+- The README and PRIVACY.md now state that the optional upstream rerank endpoint also receives the query and chunk text, and that its API key is stored like the other two keys.
+- The manifest names the source repository, and a Simplified Chinese README (`readme/README_zh_Hans.md`) is included.
+
 ## Setup
 
 1. Run the sidecar from the `emeans-server/` directory of the source repository and attach it to

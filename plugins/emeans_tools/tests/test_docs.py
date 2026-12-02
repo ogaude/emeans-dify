@@ -75,3 +75,22 @@ def test_icon_exists_and_is_not_the_template():
     raw = icon.read_text(encoding="utf-8")
     assert "DIFY_MARKETPLACE_TEMPLATE_ICON_DO_NOT_USE" not in raw
     assert re.sub(r"[\s\x00]", "", raw) != TEMPLATE_ICON
+
+
+def test_zh_hans_readme_ships_and_matches():
+    # Marketplace convention: readme/README_<lang>.md; Dify shows it for zh_Hans users.
+    zh = _read("readme/README_zh_Hans.md")
+    version = re.search(r"^version:\s*(\S+)", _read("manifest.yaml"), re.MULTILINE).group(1)
+    assert "https://github.com/ogaude/emeans-dify" in zh
+    assert "e-means (c) Meta" in zh
+    assert "PRIVACY.md" in zh and "1.9.0" in zh
+    assert version in zh, "zh_Hans README lacks the current version's changelog"
+    assert "k-means" not in zh.lower()
+    assert re.search(r"[一-鿿]", zh), "zh_Hans README contains no Chinese text"
+    assert "readme/" not in _read(".difyignore")
+
+
+def test_manifest_names_the_source_repo():
+    assert re.search(
+        r"^repo:\s*https://github\.com/ogaude/emeans-dify\s*$", _read("manifest.yaml"), re.MULTILINE
+    )

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .batching import EmbedFn, embed_all
-from .client import EmeansClient
+from .client import EmeansClient, SidecarError
 from .dedup_flow import DedupInputError, _maybe_json, _preview
 from .packing import pack_f32
 
@@ -125,6 +125,18 @@ def run_diversify(
         lambda_=lambda_,
     )
     meta = resp.get("meta") or {}
+    selected, relevance_out = resp.get("selected"), resp.get("relevance")
+    n_docs = len(usable)
+    if (
+        not isinstance(selected, list)
+        or not isinstance(relevance_out, list)
+        or len(selected) != len(relevance_out)
+        or any(
+            isinstance(p, bool) or not isinstance(p, int) or not 0 <= p < n_docs for p in selected
+        )
+        or len(set(selected)) != len(selected)
+    ):
+        raise SidecarError("Sidecar error: /diversify returned an invalid selection")
     chosen = sorted(
         zip(resp["selected"], resp["relevance"], strict=True),
         key=lambda p: (-p[1], usable[p[0]]),

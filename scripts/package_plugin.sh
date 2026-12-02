@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Build dist/<plugin>-<version>.difypkg with the dify CLI matching Dify 1.20.0's plugin daemon.
+# Build dist/<plugin>-<version>.difypkg with the dify CLI of the latest plugin-daemon release (the
+# Marketplace pre-check downloads the latest release too).
 # Usage: scripts/package_plugin.sh [plugin_dir_name]   (default: emeans_tools)
 # Refuses to package when the generated shared-client copies drifted (scripts/sync_shared.py).
 set -euo pipefail
 
-CLI_TAG="0.6.15"
+CLI_TAG="0.6.16"
 ASSET="dify-plugin-linux-amd64"
-# sha256 of the $CLI_TAG $ASSET release asset (measured in 01-02-SUMMARY.md). Checked on every
+# sha256 of the $CLI_TAG $ASSET release asset (equals the digest GitHub publishes for the asset). Checked on every
 # run, before the CLI is executed, whether it was just downloaded or already in .tools/.
-CLI_SHA256="d0a1e3b25bd6c5f6cd749cad2cf04817ea808344e6cc07a2c49bb0108019ab93"
+CLI_SHA256="f7778a1a9b3631e8716cd6d9071368d61bbece4bb2b2103bb1d9705ff1723a39"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLUGIN="${1:-emeans_tools}"
 if ! [[ "$PLUGIN" =~ ^[a-z0-9_]+$ ]] || [ ! -f "$ROOT/plugins/$PLUGIN/manifest.yaml" ]; then
@@ -16,7 +17,7 @@ if ! [[ "$PLUGIN" =~ ^[a-z0-9_]+$ ]] || [ ! -f "$ROOT/plugins/$PLUGIN/manifest.y
   exit 1
 fi
 PLUGIN_DIR="$ROOT/plugins/$PLUGIN"
-CLI="$ROOT/.tools/dify"
+CLI="$ROOT/.tools/dify-$CLI_TAG"
 
 if ! python3 "$ROOT/scripts/sync_shared.py" --check; then
   echo "shared client copies drifted; run scripts/sync_shared.py" >&2

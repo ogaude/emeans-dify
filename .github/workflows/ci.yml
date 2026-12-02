@@ -122,8 +122,74 @@ jobs:
       - name: workflow actions pinned to SHAs
         run: python3 scripts/check_workflow_pins.py
 
+  recall:
+    # The sidecar's slow tests: the hybrid /dedup recall gate (0.99 at the defaults), the recall
+    # table, the low-contrast cases and the 50k timing. CPU only.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
+          python-version: "3.12"
+      - name: sync
+        working-directory: emeans-server
+        run: uv sync --frozen
+      - name: pytest -m slow
+        working-directory: emeans-server
+        run: uv run --frozen pytest -q -o addopts="" -m "slow and not gpu"
+
+  live:
+    # Contract tests: both plugins' shared client against a real CPU sidecar on localhost.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      EMEANS_LIVE_URL: http://127.0.0.1:18000
+      EMEANS_LIVE_KEY: live-key
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
+          python-version: "3.12"
+      - name: start the sidecar (CPU)
+        working-directory: emeans-server
+        env:
+          EMEANS_API_KEY: live-key
+          EMEANS_DEVICE: cpu
+        run: |
+          uv sync --frozen
+          nohup uv run --frozen uvicorn emeans_server.app:create_app --factory \
+            --host 127.0.0.1 --port 18000 --workers 1 > "$RUNNER_TEMP/sidecar.log" 2>&1 &
+          for _ in $(seq 60); do
+            curl -fsS http://127.0.0.1:18000/livez >/dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/sidecar.log"
+          exit 1
+      - name: live tests (emeans_tools)
+        working-directory: plugins/emeans_tools
+        run: |
+          uv sync --frozen
+          uv run --frozen pytest -q -o addopts="" -m live --junitxml="$RUNNER_TEMP/tools.xml"
+          python3 ../../scripts/ci_no_skips.py "$RUNNER_TEMP/tools.xml"
+      - name: live tests (emeans_diversity)
+        working-directory: plugins/emeans_diversity
+        run: |
+          uv sync --frozen
+          uv run --frozen pytest -q -o addopts="" -m live --junitxml="$RUNNER_TEMP/div.xml"
+          python3 ../../scripts/ci_no_skips.py "$RUNNER_TEMP/div.xml"
+      - name: sidecar log
+        if: always()
+        run: cat "$RUNNER_TEMP/sidecar.log" || true
+
   package:
-    needs: [lint, sidecar, plugins, tools, checks]
+    needs: [lint, sidecar, recall, live, plugins, tools, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -137,6 +203,8 @@ jobs:
           python-version: "3.12"
       # the dify CLI runs `uv export` while packaging (pyproject + uv.lock plugins)
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
       - name: package emeans_tools
         run: bash scripts/package_plugin.sh emeans_tools
       - name: package emeans_diversity

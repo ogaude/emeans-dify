@@ -62,18 +62,19 @@ def run_tool(tool: Tool, tool_parameters: dict[str, Any]) -> Generator[ToolInvok
                 res = tool.session.model.rerank.invoke(model_config=cfg, docs=texts, query=query)
                 return [(d.index, d.score) for d in res.docs]
 
-        outcome = run_diversify(
-            tool_parameters.get("retrieval_results"),
-            tool_parameters.get("query") or "",
-            embed_docs=embed(EmbeddingInputType.DOCUMENT),
-            embed_query=embed(EmbeddingInputType.QUERY),
-            client=_client_factory(tool.runtime.credentials),
-            rerank_fn=rerank_fn,
-            top_n=_top_n(tool_parameters),
-            method=method,
-            k=k,
-            lambda_=_lambda(tool_parameters.get("lambda")),
-        )
+        with _client_factory(tool.runtime.credentials) as client:
+            outcome = run_diversify(
+                tool_parameters.get("retrieval_results"),
+                tool_parameters.get("query") or "",
+                embed_docs=embed(EmbeddingInputType.DOCUMENT),
+                embed_query=embed(EmbeddingInputType.QUERY),
+                client=client,
+                rerank_fn=rerank_fn,
+                top_n=_top_n(tool_parameters),
+                method=method,
+                k=k,
+                lambda_=_lambda(tool_parameters.get("lambda")),
+            )
     except (SidecarError, DedupInputError, EmbeddingError, BudgetExceeded):
         raise
     except Exception as e:  # noqa: BLE001 - sanitised on purpose so headers/keys cannot leak

@@ -192,6 +192,15 @@ content.
 `/health` reports the active limits (`max_vectors`, `max_dim`, `max_body_bytes`) so clients can
 chunk before sending.
 
+The body limit applies to the JSON request, where vectors travel as base64 (4 characters per 3
+bytes). At the default 256 MiB a request holds at most about `50,331,648 / d` float32 rows, so
+above about 1006 dimensions the body limit, not `EMEANS_MAX_VECTORS`, sets the row cap: just under
+49,152 rows at 1024-d, 32,768 at 1536-d and 16,384 at 3072-d (the JSON around the data takes the
+rest). Such requests get `413
+body_too_large`. At 3072-d this is below `EMEANS_GPU_MIN_N` (20000), so the GPU path is never
+reached; raise `EMEANS_MAX_BODY_BYTES` (and any proxy limit in front of the sidecar) together with
+`EMEANS_MAX_VECTORS` if you need larger requests at high dimension.
+
 ### Backend selection
 
 `EMEANS_DEVICE=cpu` (default) never probes a GPU and never imports torch. With another value

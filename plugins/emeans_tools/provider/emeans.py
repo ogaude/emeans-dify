@@ -20,6 +20,7 @@ class EmeansProvider(ToolProvider):
                 "API key is required: use the value of EMEANS_API_KEY on the sidecar."
             )
         try:
-            _client_factory(credentials).health()
+            with _client_factory(credentials) as client:
+                client.health()
         except SidecarError as e:
             raise ToolProviderCredentialValidationError(str(e)) from None

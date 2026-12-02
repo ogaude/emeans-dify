@@ -48,15 +48,16 @@ def run_tool(
                 input_type=EmbeddingInputType.DOCUMENT,
             ).embeddings
 
-        outcome = run_dedup(
-            inp,
-            embed_fn=embed_fn,
-            client=_client_factory(tool.runtime.credentials),
-            threshold=threshold,
-            dedup_level=level if kind == "parent_child" else "parent",
-            max_chunks=max_chunks,
-            method=method,
-        )
+        with _client_factory(tool.runtime.credentials) as client:
+            outcome = run_dedup(
+                inp,
+                embed_fn=embed_fn,
+                client=client,
+                threshold=threshold,
+                dedup_level=level if kind == "parent_child" else "parent",
+                max_chunks=max_chunks,
+                method=method,
+            )
     except (SidecarError, DedupInputError, EmbeddingError, BudgetExceeded):
         raise
     except Exception as e:  # noqa: BLE001 - sanitised on purpose so headers/keys cannot leak

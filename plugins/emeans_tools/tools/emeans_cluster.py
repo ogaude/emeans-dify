@@ -82,18 +82,19 @@ def run_tool(
                 input_type=EmbeddingInputType.DOCUMENT,
             ).embeddings
 
-        outcome = run_cluster(
-            inp,
-            embed_fn=embed_fn,
-            client=_client_factory(tool.runtime.credentials),
-            cluster_size=cluster_size,
-            k=k,
-            unused_threshold=unused_threshold,
-            mode=mode,  # type: ignore[arg-type]
-            representative=representative,  # type: ignore[arg-type]
-            r=r,
-            max_chunks=max_chunks,
-        )
+        with _client_factory(tool.runtime.credentials) as client:
+            outcome = run_cluster(
+                inp,
+                embed_fn=embed_fn,
+                client=client,
+                cluster_size=cluster_size,
+                k=k,
+                unused_threshold=unused_threshold,
+                mode=mode,  # type: ignore[arg-type]
+                representative=representative,  # type: ignore[arg-type]
+                r=r,
+                max_chunks=max_chunks,
+            )
     except (SidecarError, DedupInputError, EmbeddingError, BudgetExceeded):
         raise
     except Exception as e:  # noqa: BLE001 - sanitised on purpose so headers/keys cannot leak

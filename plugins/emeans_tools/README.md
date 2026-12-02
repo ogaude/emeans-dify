@@ -9,6 +9,12 @@ use. Nothing leaves your infrastructure.
   keep representatives.
 - **e-means Diversify**: keep retrieval results that cover different topics in a chatflow.
 
+### What's new in 0.1.5
+
+- Every tool and the credential check now close their sidecar connection when they finish, instead of leaving it to garbage collection.
+- e-means Diversify checks the indices the sidecar returns (in range, no duplicates, one score each) and fails with "Sidecar error: /diversify returned an invalid selection" instead of a generic error.
+- The manifest names the source repository, and a Simplified Chinese README (`readme/README_zh_Hans.md`) is included.
+
 ### What's new in 0.1.4
 
 - Both cluster tools gain an optional `unused_threshold` (cluster revival threshold, 0 to below 1, default 0.1). 0 turns e-means cluster revival off. The value is sent to the sidecar and echoed in the cluster report; it requires a sidecar that supports `unused_threshold`.
