@@ -1,0 +1,46 @@
+identity:
+  author: ogaude
+  name: emeans
+  label:
+    en_US: e-means
+    zh_Hans: e-means
+  description:
+    en_US: Deduplicate, cluster and diversify chunks and retrieval results with your own e-means sidecar
+    zh_Hans: 使用您自己的 e-means 侧车服务对文本块和检索结果进行去重、聚类与多样化
+  icon: icon.svg
+  tags:
+    - rag
+credentials_for_provider:
+  sidecar_url:
+    type: text-input
+    required: true
+    label:
+      en_US: Sidecar URL
+      zh_Hans: 侧车服务地址
+    placeholder:
+      en_US: "http://emeans-server:8000"
+      zh_Hans: "http://emeans-server:8000"
+    help:
+      en_US: Docker service URL of your e-means sidecar on Dify's network, e.g. http://emeans-server:8000. Only http/https; redirects are not followed.
+      zh_Hans: 您的 e-means 侧车服务在 Dify 网络中的 Docker 服务地址，例如 http://emeans-server:8000。仅支持 http/https，不会跟随重定向。
+  api_key:
+    type: secret-input
+    required: true
+    label:
+      en_US: API key
+      zh_Hans: API 密钥
+    placeholder:
+      en_US: The EMEANS_API_KEY configured on the sidecar
+      zh_Hans: 侧车服务上配置的 EMEANS_API_KEY
+    help:
+      en_US: Value of EMEANS_API_KEY on the sidecar
+      zh_Hans: 侧车服务上 EMEANS_API_KEY 的值
+tools:
+  - tools/emeans_dedup.yaml
+  - tools/emeans_dedup_parent_child.yaml
+  - tools/emeans_cluster.yaml
+  - tools/emeans_cluster_parent_child.yaml
+  - tools/emeans_diversify.yaml
+extra:
+  python:
+    source: provider/emeans.py

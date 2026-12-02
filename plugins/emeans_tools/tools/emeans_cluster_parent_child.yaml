@@ -1,0 +1,179 @@
+identity:
+  name: emeans_cluster_parent_child
+  author: ogaude
+  label:
+    en_US: e-means Cluster (parent-child)
+    zh_Hans: e-means 聚类（父子）
+description:
+  human:
+    en_US: >-
+      Group one document's parent-child chunks by topic with e-means clustering, using your
+      workspace embedding model and your e-means sidecar. Clustering is at parent level: reorder
+      returns every parent (with its children) cluster by cluster; representatives keeps only one
+      parent (or r parents) per cluster. Long parents are compared on what the embedding model
+      sees (for example the first 512 tokens with TEI auto-truncation). Runs per document.
+      Cluster labels are returned as extra outputs and are never written into the chunks.
+    zh_Hans: >-
+      使用工作区嵌入模型和您的 e-means 侧车服务，通过 e-means 聚类按主题对一份文档的父子文本块分组。聚类在父级进行：
+      重排模式按簇依次返回所有父块（连同其子块）；代表模式每个簇只保留一个（或 r 个）父块。较长的父块按嵌入模型实际看到的内容比较
+      （例如 TEI 自动截断时的前 512 个 token）。按文档运行。簇标签作为额外输出返回，不会写入文本块。
+  llm: >-
+    Clusters one document's parent-child structure (keys parent_mode and parent_child_chunks) at
+    parent level. Returns the same structure with parents reordered cluster by cluster, or only
+    the representative parent(s) of each cluster, plus labels, cluster sizes and a clusters report.
+parameters:
+  - name: parent_child_chunks
+    type: object
+    form: llm
+    required: true
+    label:
+      en_US: Parent-child chunks
+      zh_Hans: 父子文本块
+    human_description:
+      en_US: Parent-child structure from the Parent-child Chunker.
+      zh_Hans: 来自父子分块器的结构。
+    llm_description: Parent-child structure with keys parent_mode and parent_child_chunks.
+  - name: embedding_model
+    type: model-selector
+    scope: text-embedding
+    form: form
+    required: true
+    label:
+      en_US: Embedding model
+      zh_Hans: 嵌入模型
+    human_description:
+      en_US: The workspace embedding model used to embed the chunks.
+      zh_Hans: 用于对文本块做嵌入的工作区嵌入模型。
+    llm_description: The workspace text embedding model.
+  - name: mode
+    type: select
+    form: form
+    required: false
+    default: reorder
+    options:
+      - value: reorder
+        label:
+          en_US: Reorder (keep all chunks)
+          zh_Hans: 重排（保留所有文本块）
+      - value: representatives
+        label:
+          en_US: Representatives (one or r per cluster)
+          zh_Hans: 代表（每个簇保留一个或 r 个）
+    label:
+      en_US: Mode
+      zh_Hans: 模式
+    human_description:
+      en_US: Reorder returns every chunk grouped by cluster. Representatives keeps only the chunks closest to each cluster centre.
+      zh_Hans: 重排返回按簇分组的所有文本块。代表模式只保留最接近各簇中心的文本块。
+    llm_description: reorder or representatives, default reorder.
+  - name: representative
+    type: select
+    form: form
+    required: false
+    default: closest
+    options:
+      - value: closest
+        label:
+          en_US: Closest to centre (1 per cluster)
+          zh_Hans: 最接近中心（每簇 1 个）
+      - value: top_r
+        label:
+          en_US: Top r closest
+          zh_Hans: 最接近的前 r 个
+    label:
+      en_US: Representative choice
+      zh_Hans: 代表选择方式
+    human_description:
+      en_US: Only used in representatives mode. closest keeps one chunk per cluster, top_r keeps r.
+      zh_Hans: 仅在代表模式下使用。closest 每簇保留一个，top_r 保留 r 个。
+    llm_description: closest or top_r, default closest. Only used in representatives mode.
+  - name: r
+    type: number
+    form: form
+    required: false
+    default: 3
+    min: 1
+    max: 50
+    label:
+      en_US: Representatives per cluster (r)
+      zh_Hans: 每簇代表数（r）
+    human_description:
+      en_US: Number of chunks kept per cluster when the representative choice is top_r. Smaller clusters keep all members.
+      zh_Hans: 代表选择为 top_r 时每个簇保留的文本块数。较小的簇保留全部成员。
+    llm_description: Chunks kept per cluster for top_r, 1 to 50, default 3.
+  - name: cluster_size
+    type: number
+    form: form
+    required: false
+    default: 10
+    min: 2
+    max: 500
+    label:
+      en_US: Target cluster size
+      zh_Hans: 目标簇大小
+    human_description:
+      en_US: Average chunks per cluster; the number of clusters is the chunk count divided by this, rounded up.
+      zh_Hans: 每个簇的平均文本块数；簇数为文本块数除以该值并向上取整。
+    llm_description: Target chunks per cluster, 2 to 500, default 10.
+  - name: k
+    type: number
+    form: form
+    required: false
+    min: 1
+    max: 5000
+    label:
+      en_US: Number of clusters (k)
+      zh_Hans: 簇数（k）
+    human_description:
+      en_US: Optional. Fixes the number of clusters and overrides the target cluster size.
+      zh_Hans: 可选。固定簇数，并覆盖目标簇大小。
+    llm_description: Optional fixed number of clusters, 1 to 5000. Overrides cluster_size.
+  - name: unused_threshold
+    type: number
+    form: form
+    required: false
+    default: 0.1
+    min: 0
+    max: 0.99
+    label:
+      en_US: Cluster revival threshold
+      zh_Hans: 簇复活阈值
+    human_description:
+      en_US: e-means revives clusters that end up nearly empty. 0 turns revival off; values from 0 up to (not including) 1, default 0.1.
+      zh_Hans: e-means 会复活几乎为空的簇。0 表示关闭复活；取值 0 到 1（不含 1），默认 0.1。
+    llm_description: e-means unused-cluster revival threshold, 0 (off) to below 1, default 0.1.
+  - name: max_chunks
+    type: number
+    form: form
+    required: false
+    default: 2000
+    min: 1
+    max: 5000
+    label:
+      en_US: Maximum chunks
+      zh_Hans: 最大文本块数
+    human_description:
+      en_US: A document with more chunks fails before any embedding. Raise it (up to 5000) or split the document.
+      zh_Hans: 文本块数超过该值的文档会在嵌入之前失败。可调高（最大 5000）或拆分文档。
+    llm_description: Maximum number of chunks per run, 1 to 5000, default 2000.
+output_schema:
+  type: object
+  properties:
+    result:
+      $ref: "https://dify.ai/schemas/v1/parent_child_structure.json"
+    labels:
+      type: array
+      items:
+        type: number
+      description: Cluster label of each output chunk, aligned to the output order. -1 marks a blank chunk.
+    cluster_sizes:
+      type: array
+      items:
+        type: number
+      description: Number of input chunks in each cluster.
+    clusters:
+      type: object
+      description: Cluster report (capped member lists and dropped entries, with truncated counts).
+extra:
+  python:
+    source: tools/emeans_cluster_parent_child.py

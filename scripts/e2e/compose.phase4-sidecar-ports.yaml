@@ -1,0 +1,4 @@
+# Phase 4 live run only: publish the sidecar on loopback so the host-side KB script can reach it.
+services:
+  emeans-server:
+    ports: ["127.0.0.1:${P4_SIDECAR_PORT:-18101}:8000"]

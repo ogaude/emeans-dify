@@ -1,0 +1,111 @@
+identity:
+  name: emeans_dedup
+  author: ogaude
+  label:
+    en_US: e-means Dedup
+    zh_Hans: e-means 去重
+description:
+  human:
+    en_US: >-
+      Drop duplicate general chunks using your workspace embedding model and your e-means
+      sidecar. Exact duplicates (ignoring case and whitespace) are removed first without
+      embedding. Runs per document (one chunk list per run), so duplicates across documents are
+      not detected. Similarity thresholds depend on the embedding model; the default 0.95 is a
+      starting point. Blank chunks are kept untouched. Errors fail the run; nothing is silently
+      skipped. Every dropped chunk is reported together with the chunk it duplicates.
+    zh_Hans: >-
+      使用工作区嵌入模型和您的 e-means 侧车服务去除重复的通用文本块。完全重复（忽略大小写和空白）的文本块会先被移除，无需嵌入。
+      按文档运行（每次运行处理一份文本块列表），不检测跨文档的重复。相似度阈值取决于嵌入模型，默认 0.95 仅作起点。
+      空白文本块原样保留。出错时运行失败，不会静默跳过。每个被丢弃的文本块都会与其重复的文本块一并报告。
+  llm: >-
+    Removes duplicate chunks from one document's general chunk list (list of strings). Returns
+    the same list without duplicates, plus a report of each dropped chunk and the chunk it
+    duplicates.
+parameters:
+  - name: chunks
+    type: array
+    form: llm
+    required: true
+    label:
+      en_US: General chunks
+      zh_Hans: 通用文本块
+    human_description:
+      en_US: Chunk list from the General Chunker.
+      zh_Hans: 来自通用分块器的文本块列表。
+    llm_description: List of chunk strings from a general chunker.
+  - name: embedding_model
+    type: model-selector
+    scope: text-embedding
+    form: form
+    required: true
+    label:
+      en_US: Embedding model
+      zh_Hans: 嵌入模型
+    human_description:
+      en_US: The workspace embedding model used to embed the chunks.
+      zh_Hans: 用于对文本块做嵌入的工作区嵌入模型。
+    llm_description: The workspace text embedding model.
+  - name: threshold
+    type: number
+    form: form
+    required: false
+    default: 0.95
+    min: 0.5
+    max: 1.0
+    label:
+      en_US: Similarity threshold
+      zh_Hans: 相似度阈值
+    human_description:
+      en_US: Cosine similarity at or above which a chunk counts as a duplicate. Depends on the embedding model.
+      zh_Hans: 余弦相似度达到或超过该值即视为重复。取决于所用嵌入模型。
+    llm_description: Cosine similarity threshold between 0.5 and 1.0, default 0.95.
+  - name: method
+    type: select
+    form: form
+    required: false
+    default: auto
+    options:
+      - value: auto
+        label:
+          en_US: Auto
+          zh_Hans: 自动
+      - value: exact
+        label:
+          en_US: Exact
+          zh_Hans: 精确
+      - value: hybrid
+        label:
+          en_US: Hybrid
+          zh_Hans: 混合
+    label:
+      en_US: Dedup method
+      zh_Hans: 去重方法
+    human_description:
+      en_US: Auto always uses exact search (on CPU and GPU sidecars alike; hybrid was measured slower than exact at every size the sidecar accepts). Choose Hybrid to force e-means blocking; it may keep a near-duplicate that exact would drop (and then keep a different representative); every dropped chunk is a verified duplicate of a kept chunk.
+      zh_Hans: 自动：始终使用精确搜索（CPU 和 GPU 侧车均如此；实测混合方法在侧车接受的所有规模下都比精确方法慢）。选择“混合”可强制使用 e-means 分块；它可能保留精确方法会丢弃的近似重复项（因而保留不同的代表块）；每个被丢弃的文本块都经过验证，是某个保留文本块的重复项。
+    llm_description: auto (default), exact or hybrid dedup method.
+  - name: max_chunks
+    type: number
+    form: form
+    required: false
+    default: 2000
+    min: 1
+    max: 5000
+    label:
+      en_US: Maximum chunks
+      zh_Hans: 最大文本块数
+    human_description:
+      en_US: A document with more chunks fails before any embedding. Raise it (up to 5000) or split the document.
+      zh_Hans: 文本块数超过该值的文档会在嵌入之前失败。可调高（最大 5000）或拆分文档。
+    llm_description: Maximum number of chunks per run, 1 to 5000, default 2000.
+output_schema:
+  type: object
+  properties:
+    result:
+      $ref: "https://dify.ai/schemas/v1/general_structure.json"
+    report:
+      type: object
+      description: Threshold, method used, counts and the dropped chunks (capped, with a truncated count), each with the chunk it duplicates.
+extra:
+  python:
+    source: tools/emeans_dedup.py

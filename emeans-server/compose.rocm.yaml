@@ -1,0 +1,16 @@
+# Override for compose.yaml: AMD GPU image. Use together with the base file:
+#   docker compose -f compose.yaml -f compose.rocm.yaml up -d --build
+# VIDEO_GID and RENDER_GID are the numeric host group ids (getent group video render).
+services:
+  emeans-server:
+    build:
+      target: rocm
+    image: emeans-server:rocm
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - ${VIDEO_GID:?set VIDEO_GID (getent group video)}
+      - ${RENDER_GID:?set RENDER_GID (getent group render)}
+    environment:
+      EMEANS_DEVICE: auto

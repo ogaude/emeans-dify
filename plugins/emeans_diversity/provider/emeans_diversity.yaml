@@ -1,0 +1,299 @@
+provider: emeans_diversity
+label:
+  en_US: "e-means Diversity Rerank"
+  zh_Hans: "e-means 多样性重排"
+description:
+  en_US: "Diversity rerank backed by your own e-means sidecar and embedding endpoint"
+  zh_Hans: "基于您自己的 e-means 侧车服务和嵌入服务的多样性重排"
+icon_small:
+  en_US: icon.svg
+supported_model_types:
+  - rerank
+configurate_methods:
+  - customizable-model
+model_credential_schema:
+  model:
+    label:
+      en_US: "Model name"
+      zh_Hans: "模型名称"
+    placeholder:
+      en_US: "e.g. emeans-cluster"
+      zh_Hans: "例如 emeans-cluster"
+  credential_form_schemas:
+    - variable: sidecar_url
+      label:
+        en_US: "Sidecar URL"
+        zh_Hans: "侧车服务地址"
+      type: text-input
+      required: true
+      placeholder:
+        en_US: "http://emeans-server:8000"
+        zh_Hans: "http://emeans-server:8000"
+      help:
+        en_US: "Docker service URL of your e-means sidecar. Only http/https; redirects are not followed."
+        zh_Hans: "您的 e-means 侧车服务地址。仅支持 http/https，不会跟随重定向。"
+    - variable: api_key
+      label:
+        en_US: "Sidecar API key"
+        zh_Hans: "侧车 API 密钥"
+      type: secret-input
+      required: true
+      placeholder:
+        en_US: "The EMEANS_API_KEY of your sidecar"
+        zh_Hans: "侧车服务的 EMEANS_API_KEY"
+    - variable: embedding_protocol
+      label:
+        en_US: "Embedding protocol"
+        zh_Hans: "嵌入协议"
+      type: select
+      required: true
+      default: "openai"
+      options:
+        - value: openai
+          label:
+            en_US: "OpenAI-compatible"
+            zh_Hans: "OpenAI 兼容"
+        - value: tei
+          label:
+            en_US: "TEI (Text Embeddings Inference)"
+            zh_Hans: "TEI（Text Embeddings Inference）"
+    - variable: embedding_url
+      label:
+        en_US: "Embedding URL"
+        zh_Hans: "嵌入服务地址"
+      type: text-input
+      required: true
+      placeholder:
+        en_US: "http://tei:80"
+        zh_Hans: "http://tei:80"
+      help:
+        en_US: "OpenAI-compatible: base URL including /v1 (the plugin appends /embeddings). TEI: bare server URL (the plugin appends /embed)."
+        zh_Hans: "OpenAI 兼容：包含 /v1 的基础地址（插件会追加 /embeddings）。TEI：服务器根地址（插件会追加 /embed）。"
+    - variable: embedding_model
+      label:
+        en_US: "Embedding model name"
+        zh_Hans: "嵌入模型名称"
+      type: text-input
+      required: false
+      show_on:
+        - variable: embedding_protocol
+          value: openai
+      placeholder:
+        en_US: "e.g. text-embedding-3-small"
+        zh_Hans: "例如 text-embedding-3-small"
+    - variable: embedding_api_key
+      label:
+        en_US: "Embedding API key"
+        zh_Hans: "嵌入服务 API 密钥"
+      type: secret-input
+      required: false
+      placeholder:
+        en_US: "Leave empty if the endpoint needs no key"
+        zh_Hans: "如端点无需密钥请留空"
+    - variable: query_prefix
+      label:
+        en_US: "Query prefix"
+        zh_Hans: "查询前缀"
+      type: text-input
+      required: false
+      placeholder:
+        en_US: "e.g. query: "
+        zh_Hans: "例如 query: "
+      help:
+        en_US: "Prepended to the query before embedding (for models such as e5)."
+        zh_Hans: "嵌入前添加到查询文本之前（适用于 e5 等模型）。"
+    - variable: doc_prefix
+      label:
+        en_US: "Document prefix"
+        zh_Hans: "文档前缀"
+      type: text-input
+      required: false
+      placeholder:
+        en_US: "e.g. passage: "
+        zh_Hans: "例如 passage: "
+      help:
+        en_US: "Prepended to every chunk before embedding."
+        zh_Hans: "嵌入前添加到每个文本块之前。"
+    - variable: method
+      label:
+        en_US: "Diversity method"
+        zh_Hans: "多样性方法"
+      type: select
+      required: true
+      default: "cluster"
+      options:
+        - value: cluster
+          label:
+            en_US: "Cluster (e-means)"
+            zh_Hans: "聚类（e-means）"
+        - value: mmr
+          label:
+            en_US: "MMR"
+            zh_Hans: "MMR"
+    - variable: lambda
+      label:
+        en_US: "MMR lambda"
+        zh_Hans: "MMR lambda"
+      type: text-input
+      required: false
+      default: "0.5"
+      show_on:
+        - variable: method
+          value: mmr
+      placeholder:
+        en_US: "0.5"
+        zh_Hans: "0.5"
+      help:
+        en_US: "Relevance weight between 0 and 1; higher favors relevance over diversity."
+        zh_Hans: "0 到 1 之间的相关性权重；越高越偏向相关性而非多样性。"
+    - variable: cluster_count
+      label:
+        en_US: "Cluster count"
+        zh_Hans: "聚类数量"
+      type: text-input
+      required: false
+      show_on:
+        - variable: method
+          value: cluster
+      placeholder:
+        en_US: "empty = top_n"
+        zh_Hans: "留空 = top_n"
+      help:
+        en_US: "Number of clusters; empty = top_n."
+        zh_Hans: "聚类数量；留空 = top_n。"
+    - variable: fill
+      label:
+        en_US: "Fill strategy"
+        zh_Hans: "补位策略"
+      type: select
+      required: false
+      default: "relevance"
+      show_on:
+        - variable: method
+          value: cluster
+      options:
+        - value: relevance
+          label:
+            en_US: "By relevance"
+            zh_Hans: "按相关性"
+        - value: round_robin
+          label:
+            en_US: "Round robin across clusters"
+            zh_Hans: "跨聚类轮询"
+    - variable: timeout
+      label:
+        en_US: "Timeout (seconds)"
+        zh_Hans: "超时（秒）"
+      type: text-input
+      required: false
+      default: "10"
+      placeholder:
+        en_US: "10"
+        zh_Hans: "10"
+      help:
+        en_US: "Timeout per HTTP call, in seconds."
+        zh_Hans: "每次 HTTP 调用的超时时间（秒）。"
+    - variable: max_candidates
+      label:
+        en_US: "Max candidates"
+        zh_Hans: "最大候选数"
+      type: text-input
+      required: false
+      default: "100"
+      placeholder:
+        en_US: "100"
+        zh_Hans: "100"
+      help:
+        en_US: "Maximum number of chunks embedded and diversified per request."
+        zh_Hans: "每次请求嵌入并多样化的文本块上限。"
+    - variable: upstream_protocol
+      label:
+        en_US: "Upstream reranker (optional)"
+        zh_Hans: "上游重排模型（可选）"
+      type: select
+      required: false
+      default: "none"
+      options:
+        - value: none
+          label:
+            en_US: "None"
+            zh_Hans: "无"
+        - value: cohere
+          label:
+            en_US: "Cohere/Jina-style /rerank"
+            zh_Hans: "Cohere/Jina 风格 /rerank"
+        - value: tei
+          label:
+            en_US: "TEI /rerank"
+            zh_Hans: "TEI /rerank"
+    - variable: upstream_url
+      label:
+        en_US: "Upstream rerank URL"
+        zh_Hans: "上游重排地址"
+      type: text-input
+      required: false
+      show_on:
+        - variable: upstream_protocol
+          value: cohere
+      placeholder:
+        en_US: "https://api.jina.ai/v1"
+        zh_Hans: "https://api.jina.ai/v1"
+      help:
+        en_US: "Base URL including the API version for Cohere/Jina-style servers; bare server for TEI."
+        zh_Hans: "Cohere/Jina 风格服务填写包含 API 版本的基础地址；TEI 填写服务器根地址。"
+    - variable: upstream_url
+      label:
+        en_US: "Upstream rerank URL"
+        zh_Hans: "上游重排地址"
+      type: text-input
+      required: false
+      show_on:
+        - variable: upstream_protocol
+          value: tei
+      placeholder:
+        en_US: "http://tei-rerank:80"
+        zh_Hans: "http://tei-rerank:80"
+      help:
+        en_US: "Base URL including the API version for Cohere/Jina-style servers; bare server for TEI."
+        zh_Hans: "Cohere/Jina 风格服务填写包含 API 版本的基础地址；TEI 填写服务器根地址。"
+    - variable: upstream_model
+      label:
+        en_US: "Upstream rerank model"
+        zh_Hans: "上游重排模型"
+      type: text-input
+      required: false
+      show_on:
+        - variable: upstream_protocol
+          value: cohere
+      placeholder:
+        en_US: "e.g. jina-reranker-v2-base-multilingual"
+        zh_Hans: "例如 jina-reranker-v2-base-multilingual"
+    - variable: upstream_api_key
+      label:
+        en_US: "Upstream rerank API key"
+        zh_Hans: "上游重排 API 密钥"
+      type: secret-input
+      required: false
+      show_on:
+        - variable: upstream_protocol
+          value: cohere
+      placeholder:
+        en_US: "Leave empty if the endpoint needs no key"
+        zh_Hans: "如端点无需密钥请留空"
+    - variable: upstream_api_key
+      label:
+        en_US: "Upstream rerank API key"
+        zh_Hans: "上游重排 API 密钥"
+      type: secret-input
+      required: false
+      show_on:
+        - variable: upstream_protocol
+          value: tei
+      placeholder:
+        en_US: "Leave empty if the endpoint needs no key"
+        zh_Hans: "如端点无需密钥请留空"
+extra:
+  python:
+    provider_source: provider/emeans_diversity.py
+    model_sources:
+      - models/rerank/rerank.py

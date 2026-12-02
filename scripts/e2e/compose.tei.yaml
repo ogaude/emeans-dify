@@ -1,0 +1,39 @@
+# Text embeddings inference (CPU) joined to the Dify compose network so the plugin daemon
+# reaches it as http://tei:80.
+services:
+  tei:
+    image: ${TEI_IMAGE:?set TEI_IMAGE}
+    command: --model-id ${TEI_MODEL:?set TEI_MODEL} --port 80
+    restart: unless-stopped
+    mem_limit: 2g
+    volumes:
+      - tei-cache:/data
+    networks:
+      default:
+        aliases: [tei]
+      dify:
+        aliases: [tei]
+
+  # Reranker for the optional rerank-first chain; only started with `--profile rerank`.
+  tei-rerank:
+    image: ${TEI_IMAGE:?set TEI_IMAGE}
+    profiles: [rerank]
+    command: --model-id ${TEI_RERANK_MODEL:-BAAI/bge-reranker-base} --port 80
+    restart: unless-stopped
+    mem_limit: 3g
+    volumes:
+      - tei-rerank-cache:/data
+    networks:
+      default:
+        aliases: [tei-rerank]
+      dify:
+        aliases: [tei-rerank]
+
+volumes:
+  tei-cache:
+  tei-rerank-cache:
+
+networks:
+  dify:
+    external: true
+    name: ${DIFY_NETWORK:-emeans-e2e_default}

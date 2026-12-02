@@ -1,0 +1,4 @@
+# Phase 4 live run only: publish TEI on loopback so the host-side KB script can embed.
+services:
+  tei:
+    ports: ["127.0.0.1:${P4_TEI_PORT:-18102}:80"]

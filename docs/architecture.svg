@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13">
+  <title>emeans-dify architecture</title>
+  <desc>Dify calls two plugins; the plugins send vectors to the e-means sidecar and text only to the embedding endpoints you configure. An example script reads and disables chunks through the Dataset API.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#374151"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" fill="#ffffff"/>
+
+  <!-- Dify -->
+  <rect x="20" y="40" width="330" height="330" rx="10" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="36" y="64" font-weight="bold" font-size="15" fill="#111827">Dify</text>
+  <rect x="40" y="80" width="290" height="50" rx="6" fill="#ffffff" stroke="#6b7280"/>
+  <text x="185" y="110" text-anchor="middle" fill="#111827">API (knowledge, retrieval, workflows)</text>
+  <rect x="40" y="150" width="290" height="50" rx="6" fill="#ffffff" stroke="#6b7280"/>
+  <text x="185" y="180" text-anchor="middle" fill="#111827">Plugin daemon</text>
+  <rect x="40" y="225" width="290" height="55" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="185" y="248" text-anchor="middle" font-weight="bold" fill="#111827">Plugin emeans_tools</text>
+  <text x="185" y="266" text-anchor="middle" font-size="11" fill="#111827">dedup, cluster, diversify tools</text>
+  <rect x="40" y="295" width="290" height="55" rx="6" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="185" y="318" text-anchor="middle" font-weight="bold" fill="#111827">Plugin emeans_diversity</text>
+  <text x="185" y="336" text-anchor="middle" font-size="11" fill="#111827">diversity rerank model</text>
+
+  <!-- Sidecar -->
+  <rect x="470" y="40" width="470" height="230" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="486" y="64" font-weight="bold" font-size="15" fill="#111827">emeans-server sidecar (FastAPI, one worker)</text>
+  <text x="486" y="84" font-size="11" fill="#111827">/livez  /health  /dedup  /cluster  /diversify</text>
+  <rect x="490" y="100" width="210" height="150" rx="6" fill="#ffffff" stroke="#059669"/>
+  <text x="595" y="124" text-anchor="middle" font-weight="bold" fill="#111827">CPU path (default)</text>
+  <text x="595" y="146" text-anchor="middle" font-size="12" fill="#111827">numpy, faiss</text>
+  <text x="595" y="164" text-anchor="middle" font-size="12" fill="#111827">faiss.contrib.e_means</text>
+  <text x="595" y="188" text-anchor="middle" font-size="11" fill="#111827">runs everywhere,</text>
+  <text x="595" y="204" text-anchor="middle" font-size="11" fill="#111827">also the fallback</text>
+  <rect x="720" y="100" width="200" height="150" rx="6" fill="#ffffff" stroke="#059669" stroke-dasharray="6 3"/>
+  <text x="820" y="124" text-anchor="middle" font-weight="bold" fill="#111827">GPU path (optional)</text>
+  <text x="820" y="146" text-anchor="middle" font-size="12" fill="#111827">torch ROCm, emeans-rocm</text>
+  <text x="820" y="170" text-anchor="middle" font-size="11" fill="#111827">exact /dedup and /cluster</text>
+  <text x="820" y="186" text-anchor="middle" font-size="11" fill="#111827">from EMEANS_GPU_MIN_N rows</text>
+  <text x="820" y="210" text-anchor="middle" font-size="11" fill="#111827">GPU error: CPU result</text>
+
+  <!-- Embedding endpoints -->
+  <rect x="470" y="320" width="470" height="70" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
+  <text x="705" y="348" text-anchor="middle" font-weight="bold" font-size="14" fill="#111827">Embedding endpoint(s) you configure</text>
+  <text x="705" y="368" text-anchor="middle" font-size="11" fill="#111827">workspace embedding model, OpenAI-compatible server or TEI, optional upstream rerank</text>
+
+  <!-- Example script and Dataset API -->
+  <rect x="20" y="430" width="250" height="60" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="145" y="455" text-anchor="middle" font-weight="bold" fill="#111827">examples/dedup_knowledge_base.py</text>
+  <text x="145" y="474" text-anchor="middle" font-size="11" fill="#111827">dry run report, then apply</text>
+  <rect x="380" y="430" width="200" height="60" rx="8" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+  <text x="480" y="455" text-anchor="middle" font-weight="bold" fill="#111827">Dify Dataset API</text>
+  <text x="480" y="474" text-anchor="middle" font-size="11" fill="#111827">list chunks, disable chunks</text>
+
+  <!-- Arrows -->
+  <line x1="185" y1="130" x2="185" y2="148" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="185" y1="200" x2="185" y2="223" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="330" y1="252" x2="488" y2="190" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="400" y="205" font-size="12" font-weight="bold" fill="#065f46">vectors</text>
+  <line x1="330" y1="322" x2="488" y2="228" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="372" y="292" font-size="12" font-weight="bold" fill="#065f46">vectors</text>
+  <line x1="330" y1="345" x2="468" y2="352" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="372" y="375" font-size="12" font-weight="bold" fill="#92400e">text</text>
+  <path d="M 270 450 L 340 450 L 340 360 L 468 360" fill="none" stroke="#92400e" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="276" y="442" font-size="12" font-weight="bold" fill="#92400e">text</text>
+  <path d="M 145 430 L 145 410 L 600 410 L 600 270" fill="none" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="610" y="405" font-size="12" font-weight="bold" fill="#065f46">vectors</text>
+  <line x1="270" y1="470" x2="378" y2="470" stroke="#374151" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="274" y="488" font-size="11" fill="#111827">enabled: false</text>
+
+  <text x="620" y="470" font-size="12" fill="#111827">The sidecar receives vectors only.</text>
+  <text x="620" y="490" font-size="12" fill="#111827">Text goes only to the endpoints you configure.</text>
+  <text x="620" y="510" font-size="12" fill="#111827">Nothing is deleted: chunks are disabled.</text>
+</svg>

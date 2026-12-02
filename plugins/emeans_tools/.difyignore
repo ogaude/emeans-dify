@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.env
+# Every .env.<x> except .env.example: the CLI ignores "!" negation, so use classes.
+.env.[^e]*
+.env.e[^x]*
+*.pem
+*.key
+*.difypkg
+tests/

@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+*.difypkg
+.env
+.coverage
+coverage.xml
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# upstream reference clones (dify, plugin sdks, daemon, official plugins)
+.refs/
+
+# local E2E stack and downloaded CLIs
+.e2e/
+.tools/
+.venv-rocm/
+
+# local planning and agent notes (kept out of the public repo)
+.planning/
+CLAUDE.md

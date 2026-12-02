@@ -1,0 +1,1437 @@
+dependencies:
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/huggingface_tei:0.1.12@ff5ff3aee62a45034bd3e7451484a0147e7669316218141386c0cec8146d627e
+    version: null
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/general_chunker:0.0.7@a685cc66820d0471545499d2ff5c87ed7e51525470155dbc2f82e1114cd2a9d6
+    version: null
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/dify_extractor:0.0.5@ba7e2fd9165eda73bfcc68e31a108855197e88706e5556c058e0777ab08409b3
+    version: null
+- current_identifier: null
+  type: package
+  value:
+    plugin_unique_identifier: ogaude/emeans_tools:0.1.3@ebfb0f107e4897afaf0e1f70bf54107422c65437fe1dda3c636ed23c9bb54601
+    version: null
+kind: rag_pipeline
+rag_pipeline:
+  description: ''
+  icon: d86a91f4-9a03-4680-a040-e5210e5595e6
+  icon_background: '#FFEAD5'
+  icon_type: image
+  icon_url: null
+  name: e2e dedup general 1
+version: 0.1.0
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features: {}
+  graph:
+    edges:
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: tool
+      id: 1753346901505-source-1751337124089-target
+      selected: false
+      source: '1753346901505'
+      sourceHandle: source
+      target: '1751337124089'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: tool
+        targetType: variable-aggregator
+      id: 1750836391776-source-1753346901505-target
+      selected: false
+      source: '1750836391776'
+      sourceHandle: source
+      target: '1753346901505'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: document-extractor
+        targetType: variable-aggregator
+      id: 1753349228522-source-1753346901505-target
+      selected: false
+      source: '1753349228522'
+      sourceHandle: source
+      target: '1753346901505'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: variable-aggregator
+        targetType: if-else
+      id: 1756442986174-source-1756443014860-target
+      selected: false
+      source: '1756442986174'
+      sourceHandle: source
+      target: '1756443014860'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: datasource
+        targetType: variable-aggregator
+      id: 1750836380067-source-1756442986174-target
+      selected: false
+      source: '1750836380067'
+      sourceHandle: source
+      target: '1756442986174'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: tool
+      id: 1756443014860-true-1750836391776-target
+      selected: false
+      source: '1756443014860'
+      sourceHandle: 'true'
+      target: '1750836391776'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: if-else
+        targetType: document-extractor
+      id: 1756443014860-false-1753349228522-target
+      selected: false
+      source: '1756443014860'
+      sourceHandle: 'false'
+      target: '1753349228522'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: tool
+        targetType: tool
+      id: 1751337124089-source-1760000000001-target
+      source: '1751337124089'
+      sourceHandle: source
+      target: '1760000000001'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    - data:
+        isInIteration: false
+        isInLoop: false
+        sourceType: tool
+        targetType: knowledge-index
+      id: 1760000000001-source-1750836372241-target
+      source: '1760000000001'
+      sourceHandle: source
+      target: '1750836372241'
+      targetHandle: target
+      type: custom
+      zIndex: 0
+    nodes:
+    - data:
+        chunk_structure: text_model
+        embedding_model: BAAI/bge-small-en-v1.5
+        embedding_model_provider: langgenius/huggingface_tei/huggingface_tei
+        index_chunk_variable_selector:
+        - '1760000000001'
+        - result
+        indexing_technique: high_quality
+        keyword_number: 10
+        retrieval_model:
+          reranking_enable: false
+          score_threshold: 0
+          score_threshold_enabled: false
+          search_method: semantic_search
+          top_k: 3
+        selected: false
+        title: Knowledge Base
+        type: knowledge-index
+      height: 166
+      id: '1750836372241'
+      position:
+        x: 804.4665778977218
+        y: 326
+      positionAbsolute:
+        x: 804.4665778977218
+        y: 326
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        datasource_configurations: {}
+        datasource_label: File
+        datasource_name: upload-file
+        datasource_parameters: {}
+        fileExtensions:
+        - txt
+        - markdown
+        - mdx
+        - pdf
+        - html
+        - xlsx
+        - xls
+        - vtt
+        - properties
+        - doc
+        - docx
+        - csv
+        - eml
+        - msg
+        - pptx
+        - xml
+        - epub
+        - ppt
+        - md
+        plugin_id: langgenius/file
+        provider_name: file
+        provider_type: local_file
+        selected: false
+        title: File
+        type: datasource
+      height: 52
+      id: '1750836380067'
+      position:
+        x: -1371.6520723158733
+        y: 224.87938381325645
+      positionAbsolute:
+        x: -1371.6520723158733
+        y: 224.87938381325645
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        is_team_authorization: true
+        output_schema:
+          properties:
+            documents:
+              description: the documents extracted from the file
+              items:
+                type: object
+              type: array
+            images:
+              description: The images extracted from the file
+              items:
+                type: object
+              type: array
+          type: object
+        paramSchemas:
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: the file to be parsed(support pdf, ppt, pptx, doc, docx, png, jpg, jpeg)
+            ja_JP: the file to be parsed(support pdf, ppt, pptx, doc, docx, png, jpg, jpeg)
+            pt_BR: o arquivo a ser analisado (suporta pdf, ppt, pptx, doc, docx, png, jpg, jpeg)
+            zh_Hans: 用于解析的文件(支持 pdf, ppt, pptx, doc, docx, png, jpg, jpeg)
+          label:
+            en_US: file
+            ja_JP: file
+            pt_BR: file
+            zh_Hans: file
+          llm_description: the file to be parsed (support pdf, ppt, pptx, doc, docx, png, jpg, jpeg)
+          max: null
+          min: null
+          name: file
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: file
+        params:
+          file: ''
+        provider_id: langgenius/dify_extractor/dify_extractor
+        provider_name: langgenius/dify_extractor/dify_extractor
+        provider_type: builtin
+        selected: false
+        title: Dify Extractor
+        tool_configurations: {}
+        tool_description: Dify Extractor
+        tool_label: Dify Extractor
+        tool_name: dify_extractor
+        tool_node_version: '2'
+        tool_parameters:
+          file:
+            type: variable
+            value:
+            - '1756442986174'
+            - output
+        type: tool
+      height: 52
+      id: '1750836391776'
+      position:
+        x: -417.5334221022782
+        y: 268.1692071834485
+      positionAbsolute:
+        x: -417.5334221022782
+        y: 268.1692071834485
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        author: TenTen
+        desc: ''
+        height: 252
+        selected: false
+        showAuthor: true
+        text: '{"root":{"children":[{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"A ","type":"text","version":1},{"detail":0,"format":1,"mode":"normal","style":"","text":"Knowledge Pipeline","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":" starts with Data Source as the starting node and ends with the knowledge base node. The general steps are: import documents from the data source → use extractor to extract document content → split and clean content into structured chunks → store in the knowledge base.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":null,"format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"The user input variables required by the Knowledge Pipeline node must be predefined and managed via the Input Field
+          section located in the top-right corner of the orchestration canvas. It determines what input fields the end users will see and need to fill in when importing files to the knowledge base through this pipeline.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":null,"format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"Unique Inputs: Input fields defined here are only available to the selected data source and its downstream nodes.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"Global Inputs: These input fields are shared across all subsequent nodes after the data source and are typically set during the Process Documents
+          step.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":null,"format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"For more information, see ","type":"text","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"https://docs.dify.ai/en/guides/knowledge-base/knowledge-pipeline/knowledge-pipeline-orchestration.","type":"text","version":1}],"rel":"noreferrer","target":null,"title":null,"url":"https://docs.dify.ai/en/guides/knowledge-base/knowledge-pipeline/knowledge-pipeline-orchestration","direction":"ltr","format":"","indent":0,"type":"link","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":null,"format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1}],"direction":"ltr","format":"","indent":0,"type":"root","version":1}}'
+        theme: blue
+        title: ''
+        type: ''
+        width: 1124
+      height: 252
+      id: '1751252161631'
+      position:
+        x: -1371.6520723158733
+        y: -123.758428116601
+      positionAbsolute:
+        x: -1371.6520723158733
+        y: -123.758428116601
+      selected: true
+      sourcePosition: right
+      targetPosition: left
+      type: custom-note
+      width: 1124
+      zIndex: 0
+    - data:
+        author: TenTen
+        desc: ''
+        height: 388
+        selected: false
+        showAuthor: true
+        text: '{"root":{"children":[{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"Currently we support 4 types of ","type":"text","version":1},{"detail":0,"format":1,"mode":"normal","style":"","text":"Data Sources","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":": File Upload, Online Drive, Online Doc, and Web Crawler. Different types of Data Sources have different input and output types. The output of File Upload and Online Drive are files, while the output of Online Doc and WebCrawler are pages. You can find more Data Sources on our Marketplace.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":null,"format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"A Knowledge Pipeline can have multiple data sources. Each data source
+          can be selected more than once with different settings. Each added data source is a tab on the add file interface. However, each time the user can only select one data source to import the file and trigger its subsequent processing.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1}],"direction":"ltr","format":"","indent":0,"type":"root","version":1}}'
+        theme: blue
+        title: ''
+        type: ''
+        width: 285
+      height: 388
+      id: '1751252440357'
+      position:
+        x: -1723.9942193415582
+        y: 224.87938381325645
+      positionAbsolute:
+        x: -1723.9942193415582
+        y: 224.87938381325645
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom-note
+      width: 285
+      zIndex: 0
+    - data:
+        author: TenTen
+        desc: ''
+        height: 430
+        selected: false
+        showAuthor: true
+        text: '{"root":{"children":[{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"A document extractor in Retrieval-Augmented Generation (RAG) is a tool or component that automatically identifies, extracts, and structures text and data from various types of documents—such as PDFs, images, scanned files, handwritten notes, and more—into a format that can be effectively used by language models within RAG Pipeline.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[],"direction":"ltr","format":"","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1},{"children":[{"detail":0,"format":1,"mode":"normal","style":"","text":"Dify Extractor","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":" is a built-in document parser developed by Dify. It supports a wide range of common file formats and offers specialized handling for certain
+          formats, such as ","type":"text","version":1},{"detail":0,"format":16,"mode":"normal","style":"","text":".docx","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":". In addition to text extraction, it can extract images embedded within documents, store them, and return their accessible URLs.","type":"text","version":1}],"direction":"ltr","format":"","indent":0,"textFormat":1,"textStyle":"","type":"paragraph","version":1}],"direction":"ltr","format":"","indent":0,"type":"root","version":1}}'
+        theme: blue
+        title: ''
+        type: ''
+        width: 240
+      height: 430
+      id: '1751253091602'
+      position:
+        x: -417.5334221022782
+        y: 532.832924599999
+      positionAbsolute:
+        x: -417.5334221022782
+        y: 532.832924599999
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom-note
+      width: 240
+      zIndex: 0
+    - data:
+        author: TenTen
+        desc: ''
+        height: 265
+        selected: false
+        showAuthor: true
+        text: '{"root":{"children":[{"children":[{"detail":0,"format":1,"mode":"normal","style":"","text":"General Mode","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":" divides content into chunks and retrieves the most relevant ones based on the user’s query for LLM processing. You can customize chunking rules—such as delimiter, maximum length, and overlap—to fit different document formats or scenarios. Preprocessing options are also available to clean up the text by removing excess spaces, URLs, and emails.","type":"text","version":1}],"direction":"ltr","format":"start","indent":0,"textFormat":1,"textStyle":"","type":"paragraph","version":1}],"direction":"ltr","format":"","indent":0,"type":"root","version":1}}'
+        theme: blue
+        title: ''
+        type: ''
+        width: 240
+      height: 265
+      id: '1751253953926'
+      position:
+        x: 184.46657789772178
+        y: 407.42301051148354
+      positionAbsolute:
+        x: 184.46657789772178
+        y: 407.42301051148354
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom-note
+      width: 240
+      zIndex: 0
+    - data:
+        author: TenTen
+        desc: ''
+        height: 344
+        selected: false
+        showAuthor: true
+        text: '{"root":{"children":[{"children":[{"detail":0,"format":0,"mode":"normal","style":"","text":"The knowledge base provides two indexing methods: ","type":"text","version":1},{"detail":0,"format":1,"mode":"normal","style":"","text":"High-Quality","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":" and ","type":"text","version":1},{"detail":0,"format":1,"mode":"normal","style":"","text":"Economical","type":"text","version":1},{"detail":0,"format":0,"mode":"normal","style":"","text":", each with different retrieval strategies. High-Quality mode uses embeddings for vectorization and supports vector, full-text, and hybrid retrieval, offering more accurate results but higher resource usage. Economical mode uses keyword-based inverted indexing with no token consumption but lower accuracy; upgrading to High-Quality is possible, but downgrading requires creating a new knowledge base.","type":"text","version":1}],"direction":"ltr","format":"start","indent":0,"textFormat":0,"textStyle":"","type":"paragraph","version":1}],"direction":"ltr","format":"","indent":0,"type":"root","version":1}}'
+        theme: blue
+        title: ''
+        type: ''
+        width: 240
+      height: 344
+      id: '1751254117904'
+      position:
+        x: 479.7628208876065
+        y: 472.46585541244207
+      positionAbsolute:
+        x: 479.7628208876065
+        y: 472.46585541244207
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom-note
+      width: 240
+      zIndex: 0
+    - data:
+        is_team_authorization: true
+        output_schema:
+          properties:
+            result:
+              description: The result of the general chunk tool.
+              properties:
+                general_chunks:
+                  items:
+                    description: The chunk of the text.
+                    type: string
+                  type: array
+              type: object
+          type: object
+        paramSchemas:
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The text you want to chunk.
+            ja_JP: The text you want to chunk.
+            pt_BR: The text you want to chunk.
+            zh_Hans: 你想要分块的文本。
+          label:
+            en_US: Input Content
+            ja_JP: Input Content
+            pt_BR: Input Content
+            zh_Hans: 输入变量
+          llm_description: The text you want to chunk.
+          max: null
+          min: null
+          name: input_variable
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: string
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The delimiter of the chunks.
+            ja_JP: The delimiter of the chunks.
+            pt_BR: The delimiter of the chunks.
+            zh_Hans: 块的分隔符。
+          label:
+            en_US: Delimiter
+            ja_JP: Delimiter
+            pt_BR: Delimiter
+            zh_Hans: 分隔符
+          llm_description: The delimiter of the chunks, the format of the delimiter must be a string.
+          max: null
+          min: null
+          name: delimiter
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: string
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The maximum chunk length.
+            ja_JP: The maximum chunk length.
+            pt_BR: The maximum chunk length.
+            zh_Hans: 最大块的长度。
+          label:
+            en_US: Maximum Chunk Length
+            ja_JP: Maximum Chunk Length
+            pt_BR: Maximum Chunk Length
+            zh_Hans: 最大块的长度
+          llm_description: The maximum chunk length, the format of the chunk size must be an integer.
+          max: null
+          min: null
+          name: max_chunk_length
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The chunk overlap length.
+            ja_JP: The chunk overlap length.
+            pt_BR: The chunk overlap length.
+            zh_Hans: 块的重叠长度。
+          label:
+            en_US: Chunk Overlap Length
+            ja_JP: Chunk Overlap Length
+            pt_BR: Chunk Overlap Length
+            zh_Hans: 块的重叠长度
+          llm_description: The chunk overlap length, the format of the chunk overlap length must be an integer.
+          max: null
+          min: null
+          name: chunk_overlap_length
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: Replace consecutive spaces, newlines and tabs
+            ja_JP: Replace consecutive spaces, newlines and tabs
+            pt_BR: Replace consecutive spaces, newlines and tabs
+            zh_Hans: 替换连续的空格、换行符和制表符
+          label:
+            en_US: Replace consecutive spaces, newlines and tabs
+            ja_JP: Replace consecutive spaces, newlines and tabs
+            pt_BR: Replace consecutive spaces, newlines and tabs
+            zh_Hans: 替换连续的空格、换行符和制表符
+          llm_description: Replace consecutive spaces, newlines and tabs, the format of the replace must be a boolean.
+          max: null
+          min: null
+          name: replace_consecutive_spaces_newlines_tabs
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: boolean
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: Delete all URLs and email addresses
+            ja_JP: Delete all URLs and email addresses
+            pt_BR: Delete all URLs and email addresses
+            zh_Hans: 删除所有URL和电子邮件地址
+          label:
+            en_US: Delete all URLs and email addresses
+            ja_JP: Delete all URLs and email addresses
+            pt_BR: Delete all URLs and email addresses
+            zh_Hans: 删除所有URL和电子邮件地址
+          llm_description: Delete all URLs and email addresses, the format of the delete must be a boolean.
+          max: null
+          min: null
+          name: delete_all_urls_and_email_addresses
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: boolean
+        params:
+          chunk_overlap_length: ''
+          delete_all_urls_and_email_addresses: ''
+          delimiter: ''
+          input_variable: ''
+          max_chunk_length: ''
+          replace_consecutive_spaces_newlines_tabs: ''
+        provider_id: langgenius/general_chunker/general_chunker
+        provider_name: langgenius/general_chunker/general_chunker
+        provider_type: builtin
+        selected: false
+        title: General Chunker
+        tool_configurations: {}
+        tool_description: A tool for general text chunking mode, the chunks retrieved and recalled are the same.
+        tool_label: General Chunker
+        tool_name: general_chunker
+        tool_node_version: '2'
+        tool_parameters:
+          chunk_overlap_length:
+            type: variable
+            value:
+            - rag
+            - shared
+            - Chunk_Overlap_Length
+          delete_all_urls_and_email_addresses:
+            type: variable
+            value:
+            - rag
+            - shared
+            - clean_2
+          delimiter:
+            type: mixed
+            value: '{{#rag.shared.Dilmiter#}}'
+          input_variable:
+            type: mixed
+            value: '{{#1753346901505.output#}}'
+          max_chunk_length:
+            type: variable
+            value:
+            - rag
+            - shared
+            - Maximum_Chunk_Length
+          replace_consecutive_spaces_newlines_tabs:
+            type: variable
+            value:
+            - rag
+            - shared
+            - clean_1
+        type: tool
+      height: 52
+      id: '1751337124089'
+      position:
+        x: 184.46657789772178
+        y: 326
+      positionAbsolute:
+        x: 184.46657789772178
+        y: 326
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        output_type: string
+        selected: false
+        title: Variable Aggregator
+        type: variable-aggregator
+        variables:
+        - - '1750836391776'
+          - text
+        - - '1753349228522'
+          - text
+        - - '1754023419266'
+          - content
+        - - '1756896212061'
+          - content
+      height: 187
+      id: '1753346901505'
+      position:
+        x: -117.24452412456148
+        y: 326
+      positionAbsolute:
+        x: -117.24452412456148
+        y: 326
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        is_array_file: false
+        selected: false
+        title: Doc Extractor
+        type: document-extractor
+        variable_selector:
+        - '1756442986174'
+        - output
+      height: 104
+      id: '1753349228522'
+      position:
+        x: -417.5334221022782
+        y: 417.25474169825833
+      positionAbsolute:
+        x: -417.5334221022782
+        y: 417.25474169825833
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        output_type: file
+        selected: false
+        title: Variable Aggregator
+        type: variable-aggregator
+        variables:
+        - - '1750836380067'
+          - file
+        - - '1756442998557'
+          - file
+      height: 135
+      id: '1756442986174'
+      position:
+        x: -1067.06980963949
+        y: 236.10252072775984
+      positionAbsolute:
+        x: -1067.06980963949
+        y: 236.10252072775984
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        cases:
+        - case_id: 'true'
+          conditions:
+          - comparison_operator: is
+            id: 1581dd11-7898-41f4-962f-937283ba7e01
+            value: .xlsx
+            varType: string
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 92abb46d-d7e4-46e7-a5e1-8a29bb45d528
+            value: .xls
+            varType: string
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 1dde5ae7-754d-4e83-96b2-fe1f02995d8b
+            value: .md
+            varType: string
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 7e1a80e5-c32a-46a4-8f92-8912c64972aa
+            value: .markdown
+            varType: string
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 53abfe95-c7d0-4f63-ad37-17d425d25106
+            value: .mdx
+            varType: string
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 436877b8-8c0a-4cc6-9565-92754db08571
+            value: .html
+            varType: file
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 5e3e375e-750b-4204-8ac3-9a1174a5ab7c
+            value: .htm
+            varType: file
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 1a84a784-a797-4f96-98a0-33a9b48ceb2b
+            value: .docx
+            varType: file
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 62d11445-876a-493f-85d3-8fc020146bdd
+            value: .csv
+            varType: file
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          - comparison_operator: is
+            id: 02c4bce8-7668-4ccd-b750-4281f314b231
+            value: .txt
+            varType: file
+            variable_selector:
+            - '1756442986174'
+            - output
+            - extension
+          id: 'true'
+          logical_operator: or
+        selected: false
+        title: IF/ELSE
+        type: if-else
+      height: 598
+      id: '1756443014860'
+      position:
+        x: -733.5977815139424
+        y: 236.10252072775984
+      positionAbsolute:
+        x: -733.5977815139424
+        y: 236.10252072775984
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    - data:
+        is_team_authorization: true
+        output_schema:
+          type: object
+          properties:
+            result:
+              description: Schema for general structure (v1) - array of strings
+              items:
+                type: string
+              title: General Structure
+              type: array
+            labels:
+              type: array
+              items:
+                type: number
+              description: Cluster label of each output chunk, aligned to the output order. -1 marks a blank chunk.
+            cluster_sizes:
+              type: array
+              items:
+                type: number
+              description: Number of input chunks in each cluster.
+            clusters:
+              type: object
+              description: Cluster report (capped member lists and dropped entries, with truncated counts).
+        paramSchemas:
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: Chunk list from the General Chunker.
+            zh_Hans: 来自通用分块器的文本块列表。
+            ja_JP: Chunk list from the General Chunker.
+            pt_BR: Chunk list from the General Chunker.
+          input_schema: null
+          label:
+            en_US: General chunks
+            zh_Hans: 通用文本块
+            ja_JP: General chunks
+            pt_BR: General chunks
+          llm_description: List of chunk strings from a general chunker.
+          max: null
+          min: null
+          multiple: false
+          name: chunks
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: array
+        - auto_generate: null
+          default: null
+          form: form
+          human_description:
+            en_US: The workspace embedding model used to embed the chunks.
+            zh_Hans: 用于对文本块做嵌入的工作区嵌入模型。
+            ja_JP: The workspace embedding model used to embed the chunks.
+            pt_BR: The workspace embedding model used to embed the chunks.
+          input_schema: null
+          label:
+            en_US: Embedding model
+            zh_Hans: 嵌入模型
+            ja_JP: Embedding model
+            pt_BR: Embedding model
+          llm_description: The workspace text embedding model.
+          max: null
+          min: null
+          multiple: false
+          name: embedding_model
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: text-embedding
+          template: null
+          type: model-selector
+        - auto_generate: null
+          default: reorder
+          form: form
+          human_description:
+            en_US: Reorder returns every chunk grouped by cluster. Representatives keeps only the chunks closest to each cluster centre.
+            zh_Hans: 重排返回按簇分组的所有文本块。代表模式只保留最接近各簇中心的文本块。
+            ja_JP: Reorder returns every chunk grouped by cluster. Representatives keeps only the chunks closest to each cluster centre.
+            pt_BR: Reorder returns every chunk grouped by cluster. Representatives keeps only the chunks closest to each cluster centre.
+          input_schema: null
+          label:
+            en_US: Mode
+            zh_Hans: 模式
+            ja_JP: Mode
+            pt_BR: Mode
+          llm_description: reorder or representatives, default reorder.
+          max: null
+          min: null
+          multiple: false
+          name: mode
+          options:
+          - label:
+              en_US: Reorder (keep all chunks)
+              zh_Hans: 重排（保留所有文本块）
+              ja_JP: Reorder (keep all chunks)
+              pt_BR: Reorder (keep all chunks)
+            value: reorder
+          - label:
+              en_US: Representatives (one or r per cluster)
+              zh_Hans: 代表（每个簇保留一个或 r 个）
+              ja_JP: Representatives (one or r per cluster)
+              pt_BR: Representatives (one or r per cluster)
+            value: representatives
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: select
+        - auto_generate: null
+          default: closest
+          form: form
+          human_description:
+            en_US: Only used in representatives mode. closest keeps one chunk per cluster, top_r keeps r.
+            zh_Hans: 仅在代表模式下使用。closest 每簇保留一个，top_r 保留 r 个。
+            ja_JP: Only used in representatives mode. closest keeps one chunk per cluster, top_r keeps r.
+            pt_BR: Only used in representatives mode. closest keeps one chunk per cluster, top_r keeps r.
+          input_schema: null
+          label:
+            en_US: Representative choice
+            zh_Hans: 代表选择方式
+            ja_JP: Representative choice
+            pt_BR: Representative choice
+          llm_description: closest or top_r, default closest. Only used in representatives mode.
+          max: null
+          min: null
+          multiple: false
+          name: representative
+          options:
+          - label:
+              en_US: Closest to centre (1 per cluster)
+              zh_Hans: 最接近中心（每簇 1 个）
+              ja_JP: Closest to centre (1 per cluster)
+              pt_BR: Closest to centre (1 per cluster)
+            value: closest
+          - label:
+              en_US: Top r closest
+              zh_Hans: 最接近的前 r 个
+              ja_JP: Top r closest
+              pt_BR: Top r closest
+            value: top_r
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: select
+        - auto_generate: null
+          default: 3
+          form: form
+          human_description:
+            en_US: Number of chunks kept per cluster when the representative choice is top_r. Smaller clusters keep all members.
+            zh_Hans: 代表选择为 top_r 时每个簇保留的文本块数。较小的簇保留全部成员。
+            ja_JP: Number of chunks kept per cluster when the representative choice is top_r. Smaller clusters keep all members.
+            pt_BR: Number of chunks kept per cluster when the representative choice is top_r. Smaller clusters keep all members.
+          input_schema: null
+          label:
+            en_US: Representatives per cluster (r)
+            zh_Hans: 每簇代表数（r）
+            ja_JP: Representatives per cluster (r)
+            pt_BR: Representatives per cluster (r)
+          llm_description: Chunks kept per cluster for top_r, 1 to 50, default 3.
+          max: 50
+          min: 1
+          multiple: false
+          name: r
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: 10
+          form: form
+          human_description:
+            en_US: Average chunks per cluster; the number of clusters is the chunk count divided by this, rounded up.
+            zh_Hans: 每个簇的平均文本块数；簇数为文本块数除以该值并向上取整。
+            ja_JP: Average chunks per cluster; the number of clusters is the chunk count divided by this, rounded up.
+            pt_BR: Average chunks per cluster; the number of clusters is the chunk count divided by this, rounded up.
+          input_schema: null
+          label:
+            en_US: Target cluster size
+            zh_Hans: 目标簇大小
+            ja_JP: Target cluster size
+            pt_BR: Target cluster size
+          llm_description: Target chunks per cluster, 2 to 500, default 10.
+          max: 500
+          min: 2
+          multiple: false
+          name: cluster_size
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: null
+          form: form
+          human_description:
+            en_US: Optional. Fixes the number of clusters and overrides the target cluster size.
+            zh_Hans: 可选。固定簇数，并覆盖目标簇大小。
+            ja_JP: Optional. Fixes the number of clusters and overrides the target cluster size.
+            pt_BR: Optional. Fixes the number of clusters and overrides the target cluster size.
+          input_schema: null
+          label:
+            en_US: Number of clusters (k)
+            zh_Hans: 簇数（k）
+            ja_JP: Number of clusters (k)
+            pt_BR: Number of clusters (k)
+          llm_description: Optional fixed number of clusters, 1 to 5000. Overrides cluster_size.
+          max: 5000
+          min: 1
+          multiple: false
+          name: k
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: 2000
+          form: form
+          human_description:
+            en_US: A document with more chunks fails before any embedding. Raise it (up to 5000) or split the document.
+            zh_Hans: 文本块数超过该值的文档会在嵌入之前失败。可调高（最大 5000）或拆分文档。
+            ja_JP: A document with more chunks fails before any embedding. Raise it (up to 5000) or split the document.
+            pt_BR: A document with more chunks fails before any embedding. Raise it (up to 5000) or split the document.
+          input_schema: null
+          label:
+            en_US: Maximum chunks
+            zh_Hans: 最大文本块数
+            ja_JP: Maximum chunks
+            pt_BR: Maximum chunks
+          llm_description: Maximum number of chunks per run, 1 to 5000, default 2000.
+          max: 5000
+          min: 1
+          multiple: false
+          name: max_chunks
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        params: {}
+        provider_id: ogaude/emeans_tools/emeans
+        provider_name: ogaude/emeans_tools/emeans
+        provider_type: builtin
+        selected: false
+        title: e-means Cluster
+        tool_configurations:
+          embedding_model:
+            type: constant
+            value:
+              model: BAAI/bge-small-en-v1.5
+              model_type: text-embedding
+              provider: langgenius/huggingface_tei/huggingface_tei
+              type: model-selector
+          max_chunks:
+            type: constant
+            value: 2000
+          mode:
+            type: constant
+            value: reorder
+        tool_description: e-means Dedup
+        tool_label: e-means Cluster
+        tool_name: emeans_cluster
+        tool_node_version: '2'
+        tool_parameters:
+          chunks:
+            type: variable
+            value:
+            - '1751337124089'
+            - result
+        type: tool
+      height: 114
+      id: '1760000000001'
+      position:
+        x: 484.4665778977218
+        y: 326
+      positionAbsolute:
+        x: 484.4665778977218
+        y: 326
+      selected: false
+      sourcePosition: right
+      targetPosition: left
+      type: custom
+      width: 242
+      zIndex: 0
+    viewport:
+      x: 728.5038763170612
+      y: 214.40245400777067
+      zoom: 0.3911393962752297
+  rag_pipeline_variables:
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1753688365254'
+    default_value: null
+    description: ''
+    label: URL
+    max_length: 256
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: text-input
+    unit: null
+    variable: jina_reader_url
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1753688365254'
+    default_value: 10
+    description: ''
+    label: Limit
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: number
+    unit: pages
+    variable: jina_reader_imit
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1753688365254'
+    default_value: true
+    description: ''
+    label: Crawl sub-pages
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: Crawl_sub_pages_2
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1753688365254'
+    default_value: true
+    description: ''
+    label: Use sitemap
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: Use_sitemap
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756896212061'
+    default_value: null
+    description: ''
+    label: URL
+    max_length: 256
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: text-input
+    unit: null
+    variable: jina_url
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756896212061'
+    default_value: 10
+    description: ''
+    label: Limit
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: number
+    unit: pages
+    variable: jina_limit
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756896212061'
+    default_value: true
+    description: ''
+    label: Use sitemap
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: Follow the sitemap to crawl the site. If not, Jina Reader will crawl iteratively based on page relevance, yielding fewer but higher-quality pages.
+    type: checkbox
+    unit: null
+    variable: jian_sitemap
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756896212061'
+    default_value: true
+    description: ''
+    label: Crawl subpages
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: jina_subpages
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: null
+    description: ''
+    label: URL
+    max_length: 256
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: text-input
+    unit: null
+    variable: firecrawl_url1
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: true
+    description: ''
+    label: firecrawl_subpages
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: firecrawl_subpages
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: null
+    description: ''
+    label: Exclude paths
+    max_length: 256
+    options: []
+    placeholder: blog/*,/about/*
+    required: false
+    tooltips: null
+    type: text-input
+    unit: null
+    variable: exclude_paths
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: null
+    description: ''
+    label: include_paths
+    max_length: 256
+    options: []
+    placeholder: articles/*
+    required: false
+    tooltips: null
+    type: text-input
+    unit: null
+    variable: include_paths
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: 0
+    description: ''
+    label: Max depth
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: Maximum depth to crawl relative to the entered URL. Depth 0 just scrapes the page of the entered url, depth 1 scrapes the url and everything after enteredURL + one /, and so on.
+    type: number
+    unit: null
+    variable: max_depth
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: 10
+    description: ''
+    label: Limit
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: number
+    unit: null
+    variable: max_pages
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: '1756907397615'
+    default_value: true
+    description: ''
+    label: Extract only main content (no headers, navs, footers, etc.)
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: main_content
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: shared
+    default_value: \n\n
+    description: ''
+    label: Dilmiter
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: A delimiter is the character used to separate text. \n\n and \n are commonly used delimiters for separating paragraphs and lines. Combined with commas (\n\n,\n), paragraphs will be segmented by lines when exceeding the maximum chunk length. You can also use special delimiters defined by yourself (e.g. ***).
+    type: text-input
+    unit: null
+    variable: Dilmiter
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: shared
+    default_value: 1024
+    description: ''
+    label: Maximum Chunk Length
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: null
+    type: number
+    unit: tokens
+    variable: Maximum_Chunk_Length
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: shared
+    default_value: 128
+    description: ''
+    label: Chunk Overlap Length
+    max_length: 48
+    options: []
+    placeholder: null
+    required: true
+    tooltips: Setting the chunk overlap can maintain the semantic relevance between them, enhancing the retrieve effect. It is recommended to set 10%-25% of the maximum chunk size.
+    type: number
+    unit: tokens
+    variable: Chunk_Overlap_Length
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: shared
+    default_value: true
+    description: ''
+    label: Replace consecutive spaces, newlines and tabs.
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: clean_1
+  - allowed_file_extensions: []
+    allowed_file_types: null
+    allowed_file_upload_methods: []
+    belong_to_node_id: shared
+    default_value: null
+    description: ''
+    label: Delete all URLs and email addresses.
+    max_length: 48
+    options: []
+    placeholder: null
+    required: false
+    tooltips: null
+    type: checkbox
+    unit: null
+    variable: clean_2

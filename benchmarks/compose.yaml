@@ -1,0 +1,37 @@
+# Local services for the benchmark harness. Loopback only; bring each profile down after use.
+#   realset:  docker compose -f benchmarks/compose.yaml --profile realset up -d
+#   latency:  EMEANS_API_KEY=... docker compose -f benchmarks/compose.yaml --profile latency up -d --build
+services:
+  tei-base:
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10}
+    profiles: [realset]
+    command: --model-id BAAI/bge-base-en-v1.5 --port 80
+    ports: ["127.0.0.1:18291:80"]
+    mem_limit: 3g
+    volumes:
+      - tei-base-cache:/data
+
+  # Same model as the Dify end-to-end stack, so rerank latency here and through Dify compare.
+  tei-small:
+    image: ${TEI_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.10}
+    profiles: [latency]
+    command: --model-id BAAI/bge-small-en-v1.5 --port 80
+    ports: ["127.0.0.1:${TEI_SMALL_PORT:-18082}:80"]
+    mem_limit: 2g
+    volumes:
+      - tei-small-cache:/data
+
+  emeans-server:
+    build:
+      context: ../emeans-server
+      target: cpu
+    image: emeans-server:cpu
+    profiles: [latency]
+    environment:
+      EMEANS_API_KEY: ${EMEANS_API_KEY:?set EMEANS_API_KEY}
+      EMEANS_DEVICE: cpu
+    ports: ["127.0.0.1:${EMEANS_PORT:-18000}:8000"]
+
+volumes:
+  tei-base-cache:
+  tei-small-cache:

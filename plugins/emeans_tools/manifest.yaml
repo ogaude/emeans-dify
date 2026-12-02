@@ -1,0 +1,36 @@
+version: 0.1.4
+type: plugin
+author: ogaude
+name: emeans_tools
+label:
+  en_US: e-means Tools
+  zh_Hans: e-means 工具
+description:
+  en_US: Deduplicate, cluster and diversify chunks and retrieval results with your own e-means sidecar and workspace models
+  zh_Hans: 使用您自己的 e-means 侧车服务和工作区模型，对文本块和检索结果进行去重、聚类与多样化
+icon: icon.svg
+resource:
+  memory: 268435456
+  permission:
+    model:
+      enabled: true
+      text_embedding: true
+      rerank: true
+plugins:
+  tools:
+    - provider/emeans.yaml
+meta:
+  version: 0.0.1
+  arch:
+    - amd64
+    - arm64
+  runner:
+    language: python
+    version: "3.12"
+    entrypoint: main
+  minimum_dify_version: 1.9.0
+created_at: 2026-11-30T00:00:00Z
+privacy: PRIVACY.md
+verified: false
+tags:
+  - rag

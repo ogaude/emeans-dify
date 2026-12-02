@@ -1,0 +1,460 @@
+app:
+  description: Knowledge Retrieval then e-means Diversify
+  icon: 🧭
+  icon_background: '#FFEAD5'
+  icon_type: emoji
+  mode: advanced-chat
+  name: p2 diversify chatflow
+  use_icon_as_answer_icon: false
+dependencies:
+- current_identifier: null
+  type: marketplace
+  value:
+    marketplace_plugin_unique_identifier: langgenius/huggingface_tei:0.1.12@ff5ff3aee62a45034bd3e7451484a0147e7669316218141386c0cec8146d627e
+    version: null
+- current_identifier: null
+  type: package
+  value:
+    plugin_unique_identifier: ogaude/emeans_tools:0.1.3@ebfb0f107e4897afaf0e1f70bf54107422c65437fe1dda3c636ed23c9bb54601
+    version: null
+kind: app
+site:
+  chat_color_theme: null
+  chat_color_theme_inverted: false
+  copyright: null
+  custom_disclaimer: ''
+  default_language: en-US
+  description: null
+  icon: 🧭
+  icon_background: '#FFEAD5'
+  icon_type: emoji
+  input_placeholder: null
+  privacy_policy: null
+  show_workflow_steps: true
+  title: p2 diversify chatflow
+  use_icon_as_answer_icon: false
+version: 0.7.0
+workflow:
+  conversation_variables: []
+  environment_variables: []
+  features:
+    file_upload: {}
+    opening_statement: ''
+    retriever_resource:
+      enabled: false
+    sensitive_word_avoidance:
+      enabled: false
+    speech_to_text:
+      enabled: false
+    suggested_questions: []
+    suggested_questions_after_answer:
+      enabled: false
+    text_to_speech:
+      enabled: false
+      language: ''
+      voice: ''
+  graph:
+    edges:
+    - data:
+        sourceType: start
+        targetType: knowledge-retrieval
+      id: start-kr
+      source: start
+      sourceHandle: source
+      target: kr
+      targetHandle: target
+      type: custom
+    - data:
+        sourceType: knowledge-retrieval
+        targetType: tool
+      id: kr-diversify
+      source: kr
+      sourceHandle: source
+      target: diversify
+      targetHandle: target
+      type: custom
+    - data:
+        sourceType: tool
+        targetType: template-transform
+      id: diversify-render
+      source: diversify
+      sourceHandle: source
+      target: render
+      targetHandle: target
+      type: custom
+    - data:
+        sourceType: template-transform
+        targetType: answer
+      id: render-answer
+      source: render
+      sourceHandle: source
+      target: answer
+      targetHandle: target
+      type: custom
+    nodes:
+    - data:
+        title: Start
+        type: start
+        variables: []
+      id: start
+      position:
+        x: 80
+        y: 282
+      type: custom
+    - data:
+        dataset_ids:
+        - /8MpuPXdeLM/cO4oiTwReyuxSigzQoXaa8FaAqOo2UGtOU6OZMNBJ9NI6eiIZs/y
+        metadata_filtering_mode: disabled
+        multiple_retrieval_config:
+          reranking_enable: false
+          reranking_mode: weighted_score
+          reranking_model: null
+          score_threshold: null
+          top_k: 10
+          weights:
+            keyword_setting:
+              keyword_weight: 0.0
+            vector_setting:
+              embedding_model_name: BAAI/bge-small-en-v1.5
+              embedding_provider_name: langgenius/huggingface_tei/huggingface_tei
+              vector_weight: 1.0
+            weight_type: customized
+        query_variable_selector:
+        - sys
+        - query
+        retrieval_mode: multiple
+        title: Knowledge Retrieval
+        type: knowledge-retrieval
+      id: kr
+      position:
+        x: 380
+        y: 282
+      type: custom
+    - data:
+        is_team_authorization: true
+        paramSchemas:
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The result output of the Knowledge Retrieval node.
+            ja_JP: The result output of the Knowledge Retrieval node.
+            pt_BR: The result output of the Knowledge Retrieval node.
+            zh_Hans: 知识检索节点的 result 输出。
+          input_schema: null
+          label:
+            en_US: Retrieval results
+            ja_JP: Retrieval results
+            pt_BR: Retrieval results
+            zh_Hans: 检索结果
+          llm_description: List of Knowledge Retrieval result objects.
+          max: null
+          min: null
+          multiple: false
+          name: retrieval_results
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: array
+        - auto_generate: null
+          default: null
+          form: llm
+          human_description:
+            en_US: The user query the results were retrieved for, for example sys.query.
+            ja_JP: The user query the results were retrieved for, for example sys.query.
+            pt_BR: The user query the results were retrieved for, for example sys.query.
+            zh_Hans: 检索所用的用户查询，例如 sys.query。
+          input_schema: null
+          label:
+            en_US: Query
+            ja_JP: Query
+            pt_BR: Query
+            zh_Hans: 查询
+          llm_description: The query text the results were retrieved for.
+          max: null
+          min: null
+          multiple: false
+          name: query
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: null
+          template: null
+          type: string
+        - auto_generate: null
+          default: null
+          form: form
+          human_description:
+            en_US: The workspace embedding model used to embed the query and the results.
+            ja_JP: The workspace embedding model used to embed the query and the results.
+            pt_BR: The workspace embedding model used to embed the query and the results.
+            zh_Hans: 用于对查询和结果做嵌入的工作区嵌入模型。
+          input_schema: null
+          label:
+            en_US: Embedding model
+            ja_JP: Embedding model
+            pt_BR: Embedding model
+            zh_Hans: 嵌入模型
+          llm_description: The workspace text embedding model.
+          max: null
+          min: null
+          multiple: false
+          name: embedding_model
+          options: []
+          placeholder: null
+          precision: null
+          required: true
+          scope: text-embedding
+          template: null
+          type: model-selector
+        - auto_generate: null
+          default: null
+          form: form
+          human_description:
+            en_US: Reranks the results first; its scores become the relevance used
+              for diversification.
+            ja_JP: Reranks the results first; its scores become the relevance used
+              for diversification.
+            pt_BR: Reranks the results first; its scores become the relevance used
+              for diversification.
+            zh_Hans: 先对结果重排序，其分数将作为多样化所用的相关性。
+          input_schema: null
+          label:
+            en_US: Rerank model (optional)
+            ja_JP: Rerank model (optional)
+            pt_BR: Rerank model (optional)
+            zh_Hans: 重排序模型（可选）
+          llm_description: Optional workspace rerank model.
+          max: null
+          min: null
+          multiple: false
+          name: rerank_model
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: rerank
+          template: null
+          type: model-selector
+        - auto_generate: null
+          default: 5
+          form: form
+          human_description:
+            en_US: Maximum number of results to keep. 0 returns all results, sorted
+              by relevance.
+            ja_JP: Maximum number of results to keep. 0 returns all results, sorted
+              by relevance.
+            pt_BR: Maximum number of results to keep. 0 returns all results, sorted
+              by relevance.
+            zh_Hans: 保留的最大结果数。0 表示返回全部结果（按相关性排序）。
+          input_schema: null
+          label:
+            en_US: Top N
+            ja_JP: Top N
+            pt_BR: Top N
+            zh_Hans: 返回数量
+          llm_description: Number of results to keep, 0 to 100, default 5, 0 means
+            all.
+          max: 100
+          min: 0
+          multiple: false
+          name: top_n
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: cluster
+          form: form
+          human_description:
+            en_US: cluster picks the most relevant result of each e-means cluster;
+              mmr is greedy maximal marginal relevance.
+            ja_JP: cluster picks the most relevant result of each e-means cluster;
+              mmr is greedy maximal marginal relevance.
+            pt_BR: cluster picks the most relevant result of each e-means cluster;
+              mmr is greedy maximal marginal relevance.
+            zh_Hans: cluster 从每个 e-means 聚类中选出相关性最高的结果；mmr 为贪心最大边际相关性。
+          input_schema: null
+          label:
+            en_US: Method
+            ja_JP: Method
+            pt_BR: Method
+            zh_Hans: 方法
+          llm_description: Selection method, cluster or mmr, default cluster.
+          max: null
+          min: null
+          multiple: false
+          name: method
+          options:
+          - label:
+              en_US: Cluster (e-means)
+              ja_JP: Cluster (e-means)
+              pt_BR: Cluster (e-means)
+              zh_Hans: 聚类（e-means）
+            value: cluster
+          - label:
+              en_US: MMR
+              ja_JP: MMR
+              pt_BR: MMR
+              zh_Hans: MMR
+            value: mmr
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: select
+        - auto_generate: null
+          default: 0.5
+          form: form
+          human_description:
+            en_US: MMR only. Relevance versus redundancy on normalised relevance;
+              1 is pure relevance.
+            ja_JP: MMR only. Relevance versus redundancy on normalised relevance;
+              1 is pure relevance.
+            pt_BR: MMR only. Relevance versus redundancy on normalised relevance;
+              1 is pure relevance.
+            zh_Hans: 仅用于 MMR。归一化相关性与冗余之间的权衡，1 表示只看相关性。
+          input_schema: null
+          label:
+            en_US: MMR lambda
+            ja_JP: MMR lambda
+            pt_BR: MMR lambda
+            zh_Hans: MMR lambda
+          llm_description: MMR trade-off between 0 and 1, default 0.5.
+          max: 1
+          min: 0
+          multiple: false
+          name: lambda
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        - auto_generate: null
+          default: null
+          form: form
+          human_description:
+            en_US: Number of clusters for the cluster method. Empty uses top N.
+            ja_JP: Number of clusters for the cluster method. Empty uses top N.
+            pt_BR: Number of clusters for the cluster method. Empty uses top N.
+            zh_Hans: cluster 方法的聚类数。留空则使用返回数量。
+          input_schema: null
+          label:
+            en_US: Clusters
+            ja_JP: Clusters
+            pt_BR: Clusters
+            zh_Hans: 聚类数
+          llm_description: Number of clusters, 1 to 100, empty means top_n.
+          max: 100
+          min: 1
+          multiple: false
+          name: k
+          options: []
+          placeholder: null
+          precision: null
+          required: false
+          scope: null
+          template: null
+          type: number
+        params: {}
+        provider_id: ogaude/emeans_tools/emeans
+        provider_name: ogaude/emeans_tools/emeans
+        provider_type: builtin
+        title: e-means Diversify
+        tool_configurations:
+          embedding_model:
+            type: constant
+            value:
+              model: BAAI/bge-small-en-v1.5
+              model_type: text-embedding
+              provider: langgenius/huggingface_tei/huggingface_tei
+              type: model-selector
+          method:
+            type: constant
+            value: cluster
+          top_n:
+            type: constant
+            value: 3
+        tool_description: e-means Diversify
+        tool_label: e-means Diversify
+        tool_name: emeans_diversify
+        tool_node_version: '2'
+        tool_parameters:
+          query:
+            type: mixed
+            value: '{{#sys.query#}}'
+          retrieval_results:
+            type: variable
+            value:
+            - kr
+            - result
+        type: tool
+      id: diversify
+      position:
+        x: 680
+        y: 282
+      type: custom
+    - data:
+        template: 'Knowledge Retrieval alone, top 3 of {{ kr|length }}:
+
+          {% for d in kr[:3] %}- score {{ ''%.3f''|format(d.metadata.score) }}: {{
+          d.content[:100] }}
+
+          {% endfor %}
+
+          After e-means Diversify ({{ rep.method_used }}, score source: {{ rep.score_source
+          }}):
+
+          {% for d in div %}- score {{ ''%.3f''|format(d.metadata.score) }}{% if d.metadata.original_score
+          is defined %} (retrieval score {{ ''%.3f''|format(d.metadata.original_score)
+          }}){% endif %}: {{ d.content[:100] }}
+
+          {% endfor %}'
+        title: Format results
+        type: template-transform
+        variables:
+        - value_selector:
+          - kr
+          - result
+          variable: kr
+        - value_selector:
+          - diversify
+          - result
+          variable: div
+        - value_selector:
+          - diversify
+          - report
+          variable: rep
+      id: render
+      position:
+        x: 980
+        y: 282
+      type: custom
+    - data:
+        answer: '{{#diversify.text#}}
+
+
+          {{#render.output#}}'
+        title: Answer
+        type: answer
+        variables: []
+      id: answer
+      position:
+        x: 1280
+        y: 282
+      type: custom
+    viewport:
+      x: 0
+      y: 0
+      zoom: 0.8
+  rag_pipeline_variables: []

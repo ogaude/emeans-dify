@@ -1,0 +1,144 @@
+identity:
+  name: emeans_diversify
+  author: ogaude
+  label:
+    en_US: e-means Diversify
+    zh_Hans: e-means 多样化
+description:
+  human:
+    en_US: >-
+      Place after Knowledge Retrieval. Keeps up to top_n results that cover different topics,
+      using e-means clustering (cluster method) or maximal marginal relevance (mmr method), with
+      your workspace embedding model and your e-means sidecar, optionally reranking first with a
+      workspace rerank model. The scores in the output are the
+      relevance actually used, and the output keeps the retrieval result shape so it can feed the
+      LLM context.
+    zh_Hans: >-
+      放在知识检索之后。使用工作区嵌入模型和您的 e-means 侧车服务，通过 e-means 聚类（cluster 方法）或最大边际相关性（mmr 方法），
+      保留最多 top_n 条覆盖不同主题的结果。输出中的分数是实际使用的相关性，输出保持知识检索的结果结构，可直接用于 LLM 上下文。
+  llm: >-
+    Reduces Knowledge Retrieval results to up to top_n diverse documents for a query. Returns the
+    selected results in the same shape, sorted by relevance, plus a report.
+parameters:
+  - name: retrieval_results
+    type: array
+    form: llm
+    required: true
+    label:
+      en_US: Retrieval results
+      zh_Hans: 检索结果
+    human_description:
+      en_US: The result output of the Knowledge Retrieval node.
+      zh_Hans: 知识检索节点的 result 输出。
+    llm_description: List of Knowledge Retrieval result objects.
+  - name: query
+    type: string
+    form: llm
+    required: true
+    label:
+      en_US: Query
+      zh_Hans: 查询
+    human_description:
+      en_US: The user query the results were retrieved for, for example sys.query.
+      zh_Hans: 检索所用的用户查询，例如 sys.query。
+    llm_description: The query text the results were retrieved for.
+  - name: embedding_model
+    type: model-selector
+    scope: text-embedding
+    form: form
+    required: true
+    label:
+      en_US: Embedding model
+      zh_Hans: 嵌入模型
+    human_description:
+      en_US: The workspace embedding model used to embed the query and the results.
+      zh_Hans: 用于对查询和结果做嵌入的工作区嵌入模型。
+    llm_description: The workspace text embedding model.
+  - name: rerank_model
+    type: model-selector
+    scope: rerank
+    form: form
+    required: false
+    label:
+      en_US: Rerank model (optional)
+      zh_Hans: 重排序模型（可选）
+    human_description:
+      en_US: Reranks the results first; its scores become the relevance used for diversification.
+      zh_Hans: 先对结果重排序，其分数将作为多样化所用的相关性。
+    llm_description: Optional workspace rerank model.
+  - name: top_n
+    type: number
+    form: form
+    required: false
+    default: 5
+    min: 0
+    max: 100
+    label:
+      en_US: Top N
+      zh_Hans: 返回数量
+    human_description:
+      en_US: Maximum number of results to keep. 0 returns all results, sorted by relevance.
+      zh_Hans: 保留的最大结果数。0 表示返回全部结果（按相关性排序）。
+    llm_description: Number of results to keep, 0 to 100, default 5, 0 means all.
+  - name: method
+    type: select
+    form: form
+    required: false
+    default: cluster
+    label:
+      en_US: Method
+      zh_Hans: 方法
+    options:
+      - value: cluster
+        label:
+          en_US: Cluster (e-means)
+          zh_Hans: 聚类（e-means）
+      - value: mmr
+        label:
+          en_US: MMR
+          zh_Hans: MMR
+    human_description:
+      en_US: cluster picks the most relevant result of each e-means cluster; mmr is greedy maximal marginal relevance.
+      zh_Hans: cluster 从每个 e-means 聚类中选出相关性最高的结果；mmr 为贪心最大边际相关性。
+    llm_description: Selection method, cluster or mmr, default cluster.
+  - name: lambda
+    type: number
+    form: form
+    required: false
+    default: 0.5
+    min: 0
+    max: 1
+    label:
+      en_US: MMR lambda
+      zh_Hans: MMR lambda
+    human_description:
+      en_US: MMR only. Relevance versus redundancy on normalised relevance; 1 is pure relevance.
+      zh_Hans: 仅用于 MMR。归一化相关性与冗余之间的权衡，1 表示只看相关性。
+    llm_description: MMR trade-off between 0 and 1, default 0.5.
+  - name: k
+    type: number
+    form: form
+    required: false
+    min: 1
+    max: 100
+    label:
+      en_US: Clusters
+      zh_Hans: 聚类数
+    human_description:
+      en_US: Number of clusters for the cluster method. Empty uses top N.
+      zh_Hans: cluster 方法的聚类数。留空则使用返回数量。
+    llm_description: Number of clusters, 1 to 100, empty means top_n.
+output_schema:
+  type: object
+  properties:
+    result:
+      type: array
+      items:
+        type: object
+      description: Selected retrieval results in the Knowledge Retrieval shape, sorted by relevance.
+    report:
+      type: object
+      description: Score source, method used, selected and dropped documents (capped).
+extra:
+  python:
+    source: tools/emeans_diversify.py

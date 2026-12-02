@@ -1,0 +1,12 @@
+# Override that joins the sidecar to Dify's compose network so the plugin daemon can
+# reach it as http://emeans-server:8000.
+services:
+  emeans-server:
+    networks:
+      - default
+      - dify
+
+networks:
+  dify:
+    external: true
+    name: ${DIFY_NETWORK:-docker_default}
