@@ -80,16 +80,20 @@ une copie locale de ce dépôt.
 
    Les paquets sont écrits dans `dist/`.
 
-3. Installez-les dans Dify (Plugins > Installer depuis un paquet local). Le démon de plugins de
+3. Installez-les dans Dify. Le plus simple est la Marketplace de Dify (Plugins > Marketplace,
+   rechercher « e-means ») :
+   [e-means Tools](https://marketplace.dify.ai/plugin/ogaude/emeans_tools) et
+   [e-means Diversity Rerank](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity) y sont
+   publiés, signés par Dify, et l'étape 2 devient inutile. Pour installer votre propre build,
+   passez par Plugins > Installer depuis un paquet local. Le démon de plugins de
    Dify refuse les paquets non signés par défaut. Pour des tests locaux uniquement, définissez
    `FORCE_VERIFYING_SIGNATURE=false` dans `dify/docker/.env` et redémarrez le démon de plugins.
    L'alternative qui garde la vérification active consiste à signer les paquets avec votre
    propre clé (`dify signature generate`, puis
    `dify signature sign <pkg> -p <key>.private.pem -c community`) et à enregistrer la clé
    publique avec `THIRD_PARTY_SIGNATURE_VERIFICATION_ENABLED=true` et
-   `THIRD_PARTY_SIGNATURE_VERIFICATION_PUBLIC_KEYS`. La fiche Marketplace n'existe pas encore
-   (voir [Statut Marketplace](#statut-marketplace)) ; le paquet local est donc la voie
-   d'installation.
+   `THIRD_PARTY_SIGNATURE_VERIFICATION_PUBLIC_KEYS`. Voir [Statut Marketplace](#statut-marketplace)
+   pour les versions qui y sont publiées.
 
 4. Saisissez les identifiants. Pour **e-means Tools** : URL du sidecar
    `http://emeans-server:8000` et la clé d'API. Pour le modèle **e-means Diversity Rerank**
@@ -350,10 +354,18 @@ qu'en local.
 
 ## Statut Marketplace
 
-Rien n'a été soumis à la Marketplace de Dify et aucune fiche n'existe. La structure des plugins
-suit les conventions actuelles pour qu'une soumission demande peu de changements ; la liste de
-contrôle et les lacunes sont dans [UPSTREAM.md](UPSTREAM.md). Le dépôt source est prévu à
-`https://github.com/ogaude/emeans-dify` ; il n'est pas encore publié.
+Les deux plugins sont sur la Marketplace de Dify depuis le 2026-12-03 :
+
+| Plugin | Version | Fiche | Soumission |
+|--------|---------|-------|------------|
+| `ogaude/emeans_tools` | 0.1.6 | <https://marketplace.dify.ai/plugin/ogaude/emeans_tools> | [langgenius/dify-plugins#4081](https://github.com/langgenius/dify-plugins/pull/4081) |
+| `ogaude/emeans_diversity` | 0.1.2 | <https://marketplace.dify.ai/plugin/ogaude/emeans_diversity> | [langgenius/dify-plugins#4082](https://github.com/langgenius/dify-plugins/pull/4082) |
+
+Les mêmes paquets sont joints à la release GitHub
+[v1.0.1](https://github.com/ogaude/emeans-dify/releases/tag/v1.0.1). Les vérifications faites
+avant la soumission et l'historique de la revue sont dans [UPSTREAM.md](UPSTREAM.md). Chaque
+nouvelle version demande sa propre PR Marketplace. Le sidecar n'est pas sur la Marketplace : vous
+faites toujours tourner `emeans-server` vous-même.
 
 ## Attribution
 

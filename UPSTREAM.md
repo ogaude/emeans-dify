@@ -1,15 +1,19 @@
 # Marketplace readiness (langgenius/dify-plugins)
 
-Status: update in review. Submitted 2026-12-02 from the fork `ogaude/dify-plugins`, one package per PR:
-https://github.com/langgenius/dify-plugins/pull/4081 (`emeans_tools`, now 0.1.6) and
-https://github.com/langgenius/dify-plugins/pull/4082 (`emeans_diversity`, now 0.1.2), both labelled
-`risk: medium`. The first submission (tools 0.1.5, diversity 0.1.1) carried the v1.0 release assets
-(https://github.com/ogaude/emeans-dify/releases/tag/v1.0); the Marketplace pre-check then failed
-two blocking checks on both PRs, fixed in 0.1.6 and 0.1.2 (see Review round 1). The rebuilt
-packages are `dist/emeans_tools-0.1.6.difypkg` (158439 bytes) and
-`dist/emeans_diversity-0.1.2.difypkg` (135034 bytes); the PR branches have not been updated yet. This file records
-what was checked before submitting. The Marketplace signs packages on upload; community authors never
-sign themselves, so no signing step belongs in the PR.
+Status: published. Both PRs were approved and merged on 2026-12-03 by a Marketplace maintainer
+(pre-check, governance and risk-label checks green; review: "no Web3 capabilities, and it meets the
+current submission requirements"):
+https://github.com/langgenius/dify-plugins/pull/4081 (`emeans_tools` 0.1.6, listing
+<https://marketplace.dify.ai/plugin/ogaude/emeans_tools>) and
+https://github.com/langgenius/dify-plugins/pull/4082 (`emeans_diversity` 0.1.2, listing
+<https://marketplace.dify.ai/plugin/ogaude/emeans_diversity>), both labelled `risk: medium`,
+submitted 2026-12-02 from the fork `ogaude/dify-plugins`. The first submission (tools 0.1.5,
+diversity 0.1.1) carried the v1.0 release assets
+(https://github.com/ogaude/emeans-dify/releases/tag/v1.0); the Marketplace pre-check failed two
+blocking checks on both PRs, fixed in 0.1.6 and 0.1.2 (see Review round 1), which are also the
+v1.0.1 release assets (https://github.com/ogaude/emeans-dify/releases/tag/v1.0.1). This file
+records what was checked before submitting. The Marketplace signs packages on upload; community
+authors never sign themselves, so no signing step belongs in the PR.
 
 The checks below were run on 2026-12-02 against the earlier versions (tools 0.1.5, diversity
 0.1.1; see Review round 1 for the re-run on the new ones), built by `scripts/package_plugin.sh` (dify CLI
@@ -33,7 +37,7 @@ so the scratch corpus holds only our two packages; the real Marketplace corpus w
 | C7 | `uv run --frozen pytest -q tests/test_docs.py` in each plugin dir | 7 passed each (README, zh_Hans README, PRIVACY, icon, manifest `repo`) |
 | C8 | zip listing of each package (all entries, sizes, forbidden names) | 32 and 25 files, 498206 and 445025 bytes uncompressed, no forbidden entries |
 | C9 | `.tools/dify-0.6.16 plugin readme list <plugin>` | en_US and zh_Hans available for both |
-| C10 | `GET https://marketplace.dify.ai/api/v1/plugins/ogaude/<plugin>` | 404 for both (not published; a published plugin such as `langgenius/openai` returns its record) |
+| C10 | `GET https://marketplace.dify.ai/api/v1/plugins/ogaude/<plugin>` | 404 for both (not published; a published plugin such as `langgenius/openai` returns its record). Re-run 2026-12-03 after the merge: both records returned, `latest_version` 0.1.6 and 0.1.2 |
 | C11 | `scripts/marketplace_install_check.sh dist/*.difypkg` (the Marketplace install test: `requirements.txt` into a Python 3.12 venv, serverless start, toolkit `test-plugin-install.py` at a pinned commit) | PASS for both; a package with a broken `main.py` FAILs |
 
 The three governance scripts live in `.refs/dify-plugins/.github/scripts/governance/`
@@ -138,24 +142,25 @@ into the PR:
   "What's new" entry for each submitted version (tools 0.1.5, diversity 0.1.1), rebuilt and
   re-checked with the dify CLI 0.6.16 (C1 to C10).
 - Done 2026-12-02: the Marketplace install test reproduced locally and in CI (C11).
-- Submitted 2026-12-02: PRs #4081 and #4082 (see Status).
+- Submitted 2026-12-02: PRs #4081 and #4082 (see Status); merged 2026-12-03.
 - If either package changes again, bump its manifest version and re-run C1 to C12.
 
-## PR steps (NOT EXECUTED)
+## PR steps (done 2026-12-02, merged 2026-12-03)
 
 Submit two PRs, one per plugin, because the Marketplace allows one `.difypkg` change per PR.
 
-1. NOT EXECUTED: fork `langgenius/dify-plugins` under the owner's account.
-2. NOT EXECUTED: on a branch, add `ogaude/emeans_tools/emeans_tools-<version>.difypkg`
+1. Done: fork `langgenius/dify-plugins` under the owner's account.
+2. Done: on a branch, add `ogaude/emeans_tools/emeans_tools-<version>.difypkg`
    (only the package file for a version update; new plugins also put source in the directory if
    the README of the Marketplace repository asks for it).
-3. NOT EXECUTED: open the PR with the template fields: author `ogaude`, plugin name
+3. Done: open the PR with the template fields: author `ogaude`, plugin name
    `emeans_tools`, version, source repository `https://github.com/ogaude/emeans-dify`, contact,
    submission type "New plugin", risk level "Medium risk", security and privacy notes (user-run
    sidecar and endpoints, timeouts, no redirects, no credential leakage), the local validation
    commands C1 to C6 with their results, and the ticked checklist.
-4. NOT EXECUTED: repeat for `ogaude/emeans_diversity/emeans_diversity-<version>.difypkg`.
-5. NOT EXECUTED: wait for the pre-check workflow (package validation, PR body, icon, version
+4. Done: repeat for `ogaude/emeans_diversity/emeans_diversity-<version>.difypkg`.
+5. Done: wait for the pre-check workflow (package validation, PR body, icon, version
    uniqueness, dependency install, plugin install, packaging) and fix any finding.
 
-Requires the owner's explicit go for every step; no issue, PR, fork or push has been made.
+Each step was run on the owner's explicit go. A future version update repeats steps 2, 3 and 5
+with a new PR that adds only the new `.difypkg`.
