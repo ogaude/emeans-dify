@@ -1,4 +1,5 @@
 import base64
+from importlib.metadata import version
 
 import numpy as np
 import pytest
@@ -40,6 +41,7 @@ def test_cluster_k3_blobs():
     assert m["spherical"] is True and m["backend"] == "cpu"
     assert m["seed"] == 99 and m["unused_threshold"] == 0.2
     assert {"decode", "train", "assign"} <= set(m["timings_ms"])
+    assert m["versions"]["emeans_core"] == version("emeans-core")
     c = b["centroids"]
     assert c["dtype"] == "float32" and c["shape"] == [3, 16]
     arr = np.frombuffer(base64.b64decode(c["data"]), dtype="<f4").reshape(3, 16)

@@ -159,6 +159,7 @@ async def dedup(body: DedupIn, request: Request) -> dict:
         "timings_ms": timings,
         "versions": {
             "emeans_server": _server_version(),
+            "emeans_core": ev["emeans_core"],
             "faiss": ev["faiss"],
             "numpy": ev["numpy"],
         },

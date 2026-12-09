@@ -100,6 +100,11 @@ async def diversify_route(body: DiversifyIn, request: Request) -> dict:
         "relevance_source": res.relevance_source,
         "backend": "cpu",
         "timings_ms": {"decode": round((t1 - t0) * 1000), "select": round((t2 - t1) * 1000)},
-        "versions": {"faiss": ev["faiss"], "numpy": ev["numpy"], "python": ev["python"]},
+        "versions": {
+            "emeans_core": ev["emeans_core"],
+            "faiss": ev["faiss"],
+            "numpy": ev["numpy"],
+            "python": ev["python"],
+        },
     }
     return out

@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import numpy as np
 from conftest import b64
 from fastapi.testclient import TestClient
@@ -32,6 +34,8 @@ def test_health_with_key():
     assert body["service"] == "emeans-server"
     assert body["backend"] == "cpu"
     assert body["limits"]["max_vectors"] == 50000
+    assert body["engines"]["emeans_core"] == version("emeans-core")
+    assert body["engines"]["torch"] is None
     assert "test-key" not in r.text
 
 

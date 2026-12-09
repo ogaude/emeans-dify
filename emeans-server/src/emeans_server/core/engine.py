@@ -95,6 +95,7 @@ def _version(name: str) -> str | None:
 def engine_versions(settings: Settings) -> dict:
     gpu_mode = settings.device != "cpu"
     return {
+        "emeans_core": _version("emeans-core"),
         "faiss": _version("faiss-cpu"),
         "numpy": _version("numpy"),
         "python": platform.python_version(),

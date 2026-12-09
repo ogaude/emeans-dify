@@ -101,7 +101,12 @@ async def cluster_route(body: ClusterIn, request: Request) -> dict:
             "train": round(res.train_ms),
             "assign": round(res.assign_ms),
         },
-        "versions": {"faiss": ev["faiss"], "numpy": ev["numpy"], "python": ev["python"]},
+        "versions": {
+            "emeans_core": ev["emeans_core"],
+            "faiss": ev["faiss"],
+            "numpy": ev["numpy"],
+            "python": ev["python"],
+        },
     }
     if backend != "cpu":
         meta["quantizer"] = "bf16_centered"

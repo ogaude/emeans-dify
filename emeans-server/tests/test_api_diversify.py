@@ -1,4 +1,5 @@
 import json
+from importlib.metadata import version
 
 import numpy as np
 import pytest
@@ -51,6 +52,7 @@ def test_cluster_mode_picks_one_per_blob():
     m = b["meta"]
     assert m["method_used"] == "cluster" and m["k_used"] == 3
     assert m["relevance_source"] == "cosine"
+    assert m["versions"]["emeans_core"] == version("emeans-core")
 
 
 def test_provided_scores_used():

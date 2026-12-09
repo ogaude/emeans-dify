@@ -1,3 +1,5 @@
+from importlib.metadata import version
+
 import pytest
 from conftest import b64
 from fastapi.testclient import TestClient
@@ -35,6 +37,7 @@ def test_explicit_hybrid_still_runs_on_cpu(clustered):
     assert "auto_reason" not in m
     assert {"k", "neighbor_clusters", "block_cluster_size"} <= set(m["hybrid"])
     assert "cluster" in m["timings_ms"]
+    assert m["versions"]["emeans_core"] == version("emeans-core")
 
 
 def fake_gpu(monkeypatch, found=True):
