@@ -345,7 +345,8 @@ own Marketplace PR. The sidecar is not on the Marketplace: you still run `emeans
 ## Attribution
 
 - **e-means** is (c) Meta Platforms, Inc. and affiliates, MIT licensed. Paper:
-  <https://arxiv.org/abs/2611.09501>. The CPU path uses `faiss.contrib.e_means` from `faiss-cpu`.
+  <https://arxiv.org/abs/2611.09501>. The CPU path uses `emeans-core`, which runs `faiss.contrib.e_means`
+  from `faiss-cpu`.
 - **emeans-rocm**, the GPU implementation used by the ROCm image, is by the owner of this
   repository.
 - **Dify** is by LangGenius; this project is an independent integration.

@@ -93,8 +93,10 @@ hybrid is requested but the probe would cover every cluster, the service runs ex
 Hybrid dedup clusters the rows with e-means, then compares each row with earlier kept rows in
 its own cluster plus the `neighbor_clusters` other clusters whose centroids are most similar to
 that row (the neighbours are chosen per point, not per cluster, so a near-duplicate whose
-partner sits across a cluster border is still found). Every drop is an FP32 dot product against
-an earlier kept row, at least `threshold - tolerance`, so hybrid never drops a non-duplicate.
+partner sits across a cluster border is still found). Every drop is a similarity to an earlier
+kept row of at least `threshold - tolerance` (an FP32 dot product, computed again in float64 when
+it lies within FP32 rounding of that value, so exact copies always reach 1), so hybrid never drops
+a non-duplicate.
 When it misses a pair it may keep a near-duplicate that exact would drop, and that row may then
 be the representative that drops a later row exact keeps: the kept set can differ from exact
 (a different representative), not only grow. On the recall harness (`tests/test_dedup_recall.py`,
@@ -102,7 +104,8 @@ near-duplicates injected on cluster borders, defaults 50 / 16) hybrid finds at l
 dropped rows and duplicate pairs exact search finds (1.00 measured at thresholds 0.90, 0.95, 0.98),
 while probing only the own cluster falls to about 0.95. A low-contrast case (a tight cone of vectors like real sentence embeddings of one document, borderline pairs 0.951 to 0.961) is harder: 5 neighbours gave 0.967 to 0.987 and 10 gave 0.98 to 0.993, so the default is 16 (1.00 at cluster size 50 on all seeds tested). Hybrid bounds work growth on large
 inputs; it is not a CPU speedup, and `auto` therefore never picks it on any backend. Measured on CPU
-(d 384, threshold 0.95, cluster size 50, seconds, exact vs hybrid total at 16 neighbours):
+with the v1.0 code (d 384, threshold 0.95, cluster size 50, seconds, exact vs hybrid total at 16
+neighbours):
 
 | Corpus | n | exact | hybrid |
 |---|---|---|---|
@@ -119,8 +122,14 @@ crossover was found up to 200k. The default of 16 neighbours costs 3 to 11 times
 Exact memory is linear in n (peak about 2.2 GB at 200k), never n x n. Recall caveat: on
 low-contrast data hybrid recall at 100k was only 0.73, 0.80 and 0.85 for 5, 10 and 16
 neighbours. Hybrid also loses on gfx1200 (see "GPU results"), so `auto` is exact there too.
-Known limitation: hybrid's blocking clustering always runs on CPU
-(`faiss.contrib.e_means.NumpyEmeans`) and `meta.backend` stays `cpu`; there is no GPU
+Since v1.1, hybrid clustering and the check run through emeans-core 0.2.5, with the same kept rows
+and representatives as the v1.0 code in every parity case, and take about half as long: on another
+synthetic 384-d corpus (threshold 0.95, cluster size 50, 16 neighbours, `OMP_NUM_THREADS=4`,
+medians of 5 runs) clustering plus hybrid took 0.72 s instead of 1.46 s at 20k rows and 2.61 s
+instead of 5.17 s at 50k, while exact took 0.51 s and 2.35 s, so `auto` stays exact. Exact dedup
+still uses the sidecar's own code.
+Known limitation: hybrid's blocking clustering always runs on CPU (through emeans-core, which
+runs `faiss.contrib.e_means.NumpyEmeans`) and `meta.backend` stays `cpu`; there is no GPU
 clustering path for dedup yet.
 
 `POST /cluster` body:
@@ -236,7 +245,8 @@ the rest.
 `/health` `backend` is the stack a large request would use right now (`rocm`, `cuda` or `cpu`),
 independent of n; it is `cpu` for `EMEANS_DEVICE=cpu`, an unusable GPU, or during a cooldown
 (`gpu.reason: "cooldown after GPU error"`). `meta.backend` on each response is what actually
-ran; when it is `rocm` or `cuda`, `meta.versions` also lists `torch` and `emeans_rocm`.
+ran. `meta.versions` lists `emeans_core` (also in `/health` `engines`); when `meta.backend` is
+`rocm` or `cuda`, it also lists `torch` and `emeans_rocm`.
 
 ## ROCm image (AMD GPU)
 

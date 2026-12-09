@@ -370,7 +370,8 @@ faites toujours tourner `emeans-server` vous-même.
 ## Attribution
 
 - **e-means** est (c) Meta Platforms, Inc. et ses affiliés, sous licence MIT. Article :
-  <https://arxiv.org/abs/2611.09501>. Le chemin CPU utilise `faiss.contrib.e_means` de `faiss-cpu`.
+  <https://arxiv.org/abs/2611.09501>. Le chemin CPU utilise `emeans-core`, qui fait tourner
+  `faiss.contrib.e_means` de `faiss-cpu`.
 - **emeans-rocm**, l'implémentation GPU utilisée par l'image ROCm, est du propriétaire de ce
   dépôt.
 - **Dify** est de LangGenius ; ce projet est une intégration indépendante.
