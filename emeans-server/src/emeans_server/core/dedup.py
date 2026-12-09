@@ -7,54 +7,25 @@ TOL = 1e-6
 def dedup_exact(
     x: np.ndarray, threshold: float, block: int = 1024
 ) -> tuple[list[int], dict[int, tuple[int, float]]]:
-    """Leader-rule dedup over unit-norm rows, in index order.
+    """Leader-rule dedup over unit-norm rows, in index order, comparing every pair.
 
     A row is dropped when its best similarity to an earlier kept row is at least
-    ``threshold - TOL``; the representative is that best kept row.
+    ``threshold - TOL``; the representative is that best kept row (the earliest one on equal
+    similarities). Similarities that close to the cut are computed again in float64, so at
+    threshold 1.0 every exact copy drops. Runs on the CPU through emeans-core.
     """
-    n, d = x.shape
+    n, _ = x.shape
     if n == 0:
         return [], {}
-    block = max(1, int(block))
-    cap = max(1, min(n, block * 4))
-    kept_idx = np.empty(n, np.int64)
-    kept_mat = np.empty((cap, d), np.float32)
-    kept_n = 0
-    dropped: dict[int, tuple[int, float]] = {}
-    cut = threshold - TOL
-    for b0 in range(0, n, block):
-        blk = x[b0 : b0 + block]
-        if kept_n:
-            s = blk @ kept_mat[:kept_n].T
-            am = s.argmax(1)
-            mx = s[np.arange(len(blk)), am]
-        else:
-            am = np.zeros(len(blk), np.int64)
-            mx = np.full(len(blk), -2, np.float32)
-        gram = blk @ blk.T
-        local: list[int] = []
-        for r in range(len(blk)):
-            j = b0 + r
-            best_sim, best_idx = float(mx[r]), (int(kept_idx[am[r]]) if kept_n else -1)
-            if local:
-                gs = gram[r, local]
-                k = int(gs.argmax())
-                if best_idx < 0 or gs[k] > best_sim:
-                    best_sim, best_idx = float(gs[k]), b0 + local[k]
-            if best_idx >= 0 and best_sim >= cut:
-                dropped[j] = (best_idx, _clip(best_sim))
-                continue
-            local.append(r)
-        need = kept_n + len(local)
-        if need > len(kept_mat):
-            grown = np.empty((min(n, max(need, len(kept_mat) * 2)), d), np.float32)
-            grown[:kept_n] = kept_mat[:kept_n]
-            kept_mat = grown
-        for r in local:
-            kept_idx[kept_n] = b0 + r
-            kept_mat[kept_n] = blk[r]
-            kept_n += 1
-    return kept_idx[:kept_n].tolist(), dropped
+    report = emeans_core.dedup(
+        x,
+        threshold=threshold,
+        exact=True,
+        device="cpu",
+        tie_break="index",
+        block_size=max(1, int(block)),
+    )
+    return _kept_dropped(report)
 
 
 def dedup_hybrid(
@@ -88,6 +59,11 @@ def dedup_hybrid(
         device="cpu",
         tie_break="index",
     )
+    return _kept_dropped(report)
+
+
+def _kept_dropped(report) -> tuple[list[int], dict[int, tuple[int, float]]]:
+    """Kept rows and {dropped row: (representative, similarity)} from an emeans-core report."""
     dropped = {int(d.index): (int(d.kept_index), _clip(d.score)) for d in report.drops}
     return [int(i) for i in report.kept], dropped
 

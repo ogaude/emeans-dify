@@ -1,6 +1,8 @@
 import logging
+import sys
 
 import emeans_core
+import numpy as np
 import pytest
 from conftest import b64
 from fastapi.testclient import TestClient
@@ -8,7 +10,6 @@ from fastapi.testclient import TestClient
 from emeans_server.app import create_app
 from emeans_server.core import engine
 from emeans_server.core.dedup import dedup_exact
-from emeans_server.core.gpu import GpuMemoryBudgetExceeded
 from emeans_server.settings import Settings
 
 AUTH = {"Authorization": "Bearer k"}
@@ -35,9 +36,10 @@ def fake_dedup(monkeypatch, behavior):
         calls.append((x.shape[0], threshold))
         if isinstance(behavior, Exception):
             raise behavior
-        return behavior(x, threshold, block)
+        kept, dropped = behavior(x, threshold, block)
+        return kept, dropped, {"check_device": "gpu", "check_fallback_code": None}
 
-    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact_gpu", fake)
+    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact_gpu_report", fake)
     return calls
 
 
@@ -77,7 +79,7 @@ def test_gpu_error_falls_back_with_cooldown(clustered, rocm, monkeypatch, caplog
 
 
 def test_vram_budget_falls_back_without_cooldown(clustered, rocm, monkeypatch):
-    calls = fake_dedup(monkeypatch, GpuMemoryBudgetExceeded("x"))
+    calls = fake_dedup(monkeypatch, emeans_core.GpuMemoryError("x", 2, 1))
     x = clustered(60, 8, 5)
     c = client()
     m = post_dedup(c, x, method="exact").json()["meta"]
@@ -223,18 +225,6 @@ def test_dedup_oom_falls_back_without_cooldown(clustered, rocm, monkeypatch):
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize(
-    ("n", "d", "peak_allocated"),
-    # Measured peaks from benchmarks/results/gpu_dedup.jsonl (block 1024).
-    [(100, 384, 84_413_440), (50_000, 768, 604_000_000), (200_000, 768, 2_140_000_000)],
-)
-def test_dedup_vram_plan_covers_measured_peaks(n, d, peak_allocated):
-    from emeans_server.core.gpu import dedup_vram_bytes
-
-    assert dedup_vram_bytes(n, d, 1024) >= peak_allocated
-    assert dedup_vram_bytes(n, d, 1024) >= 4 * (2 * n * d + min(1024, n) * n)
-
-
 def test_gpu_responses_report_gpu_stack_versions(clustered, rocm, monkeypatch):
     monkeypatch.setattr(
         "emeans_server.core.engine._version",
@@ -284,22 +274,11 @@ def _fake_torch(alive):
 @pytest.mark.parametrize("which", ["dedup", "cluster"])
 def test_gpu_buffers_released_before_empty_cache(monkeypatch, which, fails):
     """Every buffer and view of the work frame is gone when empty_cache runs (WR-01)."""
-    import sys
     import weakref
-
-    import numpy as np
 
     from emeans_server.core import gpu
 
     alive = []
-
-    def impl(*_args):
-        buf = _Buffer()
-        view = buf  # a view keeps the same storage alive
-        alive.append(weakref.ref(buf))
-        if fails:
-            raise RuntimeError("boom")
-        return view and ([0], {})
 
     def fit(x, k, **_kw):
         # emeans_core.fit holding a device buffer in its own frame, like impl above.
@@ -318,10 +297,27 @@ def test_gpu_buffers_released_before_empty_cache(monkeypatch, which, fails):
             scores=np.zeros(len(x), np.float32),
         )
 
+    def core_dedup(x, **_kw):
+        # emeans_core.dedup holding a device buffer in its own frame.
+        buf = _Buffer()
+        view = buf
+        alive.append(weakref.ref(buf))
+        if fails:
+            raise RuntimeError("boom")
+        assert view is buf
+        return emeans_core.DedupReport(
+            kept=list(range(len(x))),
+            drops=[],
+            cluster_ids=[0] * len(x),
+            num_clusters=1,
+            backend="none",
+            info={"exact": True, "check_device": "gpu"},
+        )
+
     torch, seen = _fake_torch(alive)
     monkeypatch.setitem(sys.modules, "torch", torch)
     if which == "dedup":
-        monkeypatch.setattr(gpu, "_dedup_exact_gpu_impl", impl)
+        monkeypatch.setattr(emeans_core, "dedup", core_dedup)
     else:
         monkeypatch.setattr(emeans_core, "fit", fit)
     x = np.zeros((8, 4), np.float32)
@@ -499,6 +495,233 @@ def test_gpu_module_imports_no_gpu_stack():
         import sys
         import emeans_server.core.gpu
         import emeans_server.api.cluster
+        bad = [m for m in ("torch", "emeans_rocm") if m in sys.modules]
+        assert not bad, bad
+        """
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# ---------- GPU exact dedup through emeans-core (fakes at the core boundary) ----------
+
+SECRET = "secret /dev/kfd detail"
+
+
+def fake_core_dedup(monkeypatch, behavior=None, info=None):
+    """Replace emeans_core.dedup for GPU calls only; CPU calls (the fallback) reach the real one.
+
+    A GPU call records its keywords and returns a real DedupReport built from the CPU exact check
+    with the same threshold and block, with `info` (default: the check ran on the GPU), or raises
+    `behavior`. dedup_exact_gpu_report imports torch, so a torch stand-in goes into sys.modules.
+    """
+    real = emeans_core.dedup
+    calls = []
+    torch, _seen = _fake_torch([])
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    def fake(x, **kw):
+        if kw.get("device") != "gpu":
+            return real(x, **kw)
+        calls.append(kw)
+        if behavior is not None:
+            raise behavior
+        rep = real(
+            x,
+            threshold=kw["threshold"],
+            exact=True,
+            device="cpu",
+            tie_break="index",
+            block_size=kw["block_size"],
+        )
+        return emeans_core.DedupReport(
+            kept=rep.kept,
+            drops=rep.drops,
+            cluster_ids=rep.cluster_ids,
+            num_clusters=rep.num_clusters,
+            backend=rep.backend,
+            info={"exact": True, "check_device": "gpu"} if info is None else dict(info),
+        )
+
+    monkeypatch.setattr(emeans_core, "dedup", fake)
+    return calls
+
+
+def no_cpu_rerun(monkeypatch):
+    """The route must return core's own result: a second CPU run would fail the request."""
+
+    def fail(*_a, **_kw):
+        raise AssertionError("the CPU check ran a second time")
+
+    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact", fail)
+
+
+def test_exact_gpu_report_from_core(clustered, rocm, monkeypatch):
+    monkeypatch.setattr(
+        "emeans_server.core.engine._version",
+        lambda name: {"torch": "2.14.0+rocm10.1.0", "emeans-rocm": "0.2.16"}.get(name, "1"),
+    )
+    calls = fake_core_dedup(monkeypatch)
+    x = clustered(60, 8, 5, seed=2)
+    c = client(gpu_vram_fraction=0.25)
+    b = post_dedup(c, x, method="exact").json()
+    m = b["meta"]
+    assert m["backend"] == "rocm" and "fallback_reason" not in m
+    assert m["versions"]["torch"] == "2.14.0+rocm10.1.0"
+    assert m["versions"]["emeans_rocm"] == "0.2.16"
+    kept, dropped = dedup_exact(x, 0.9)
+    assert b["kept"] == kept
+    assert {r["index"]: r["kept_index"] for r in b["dropped"]} == {
+        j: v[0] for j, v in dropped.items()
+    }
+    assert len(calls) == 1
+    assert calls[0]["gpu_memory_fraction"] == 0.25
+    assert calls[0]["block_size"] == Settings(api_key="k").dedup_block
+    # auto resolves to exact and takes the same GPU path
+    assert post_dedup(c, x).json()["meta"]["backend"] == "rocm" and len(calls) == 2
+
+
+@pytest.mark.parametrize("which", ["GpuMemoryError", "OutOfMemoryError"])
+def test_exact_core_vram_pressure_falls_back_without_cooldown(clustered, rocm, monkeypatch, which):
+    exc = emeans_core.GpuMemoryError("x", 2, 1) if which == "GpuMemoryError" else OutOfMemoryError()
+    calls = fake_core_dedup(monkeypatch, exc)
+    x = clustered(60, 8, 5, seed=2)
+    c = client()
+    b = post_dedup(c, x, method="exact").json()
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert "torch" not in m["versions"]
+    assert b["kept"] == dedup_exact(x, 0.9)[0]
+    post_dedup(c, x, method="exact")
+    assert len(calls) == 2  # no cooldown: the GPU is tried again
+
+
+def test_exact_core_error_falls_back_with_cooldown(clustered, rocm, monkeypatch, caplog):
+    calls = fake_core_dedup(monkeypatch, RuntimeError(SECRET))
+    x = clustered(60, 8, 5, seed=2)
+    c = client()
+    with caplog.at_level(logging.WARNING, logger="emeans_server"):
+        b = post_dedup(c, x, method="exact").json()
+    assert b["meta"]["backend"] == "cpu" and b["meta"]["fallback_reason"] == "gpu_error"
+    assert b["kept"] == dedup_exact(x, 0.9)[0]
+    assert "RuntimeError" in caplog.text and "secret" not in caplog.text
+    m2 = post_dedup(c, x, method="exact").json()["meta"]
+    assert m2["backend"] == "cpu" and "fallback_reason" not in m2
+    assert len(calls) == 1  # cooldown: the second request does not try the GPU
+
+
+@pytest.mark.parametrize("code", ["gpu_memory", "host_memory"])
+def test_exact_core_cpu_redo_memory_maps_to_vram(clustered, rocm, monkeypatch, caplog, code):
+    info = {
+        "exact": True,
+        "check_device": "cpu",
+        "check_fallback_code": code,
+        "check_fallback_reason": SECRET,
+    }
+    calls = fake_core_dedup(monkeypatch, info=info)
+    x = clustered(60, 8, 5, seed=2)
+    want = dedup_exact(x, 0.9)
+    no_cpu_rerun(monkeypatch)
+    c = client()
+    with caplog.at_level(logging.WARNING, logger="emeans_server"):
+        b = post_dedup(c, x, method="exact").json()
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert "torch" not in m["versions"]
+    assert b["kept"] == want[0]
+    assert code in caplog.text and "secret" not in caplog.text
+    post_dedup(c, x, method="exact")
+    assert len(calls) == 2  # no cooldown
+
+
+@pytest.mark.parametrize("code", ["gpu_error", "no_gpu", None, "something_new"])
+def test_exact_core_cpu_redo_error_cools_down(clustered, rocm, monkeypatch, caplog, code):
+    info = {"exact": True, "check_device": "cpu", "check_fallback_reason": SECRET}
+    if code is not None:
+        info["check_fallback_code"] = code
+    calls = fake_core_dedup(monkeypatch, info=info)
+    x = clustered(60, 8, 5, seed=2)
+    want = dedup_exact(x, 0.9)
+    no_cpu_rerun(monkeypatch)
+    c = client()
+    with caplog.at_level(logging.WARNING, logger="emeans_server"):
+        b = post_dedup(c, x, method="exact").json()
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_error"
+    assert b["kept"] == want[0]
+    assert "secret" not in caplog.text
+    if code is not None:
+        assert code in caplog.text
+    monkeypatch.undo()  # back to the real dedup_exact for the CPU request below
+    m2 = post_dedup(c, x, method="exact").json()["meta"]
+    assert m2["backend"] == "cpu" and "fallback_reason" not in m2
+    assert len(calls) == 1  # cooldown: the second request does not try the GPU
+
+
+def test_dedup_exact_gpu_report_core_arguments(monkeypatch):
+    from emeans_server.core import gpu
+
+    torch, _seen = _fake_torch([])
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    calls = []
+
+    def record(x, **kw):
+        calls.append(kw)
+        return emeans_core.DedupReport(
+            kept=[0, 2],
+            drops=[emeans_core.DuplicateDrop(index=1, score=1.0000001, kept_index=0)],
+            cluster_ids=[0, 0, 0],
+            num_clusters=1,
+            backend="none",
+            info={"exact": True, "check_device": "gpu"},
+        )
+
+    monkeypatch.setattr(emeans_core, "dedup", record)
+    x = np.eye(3, 4, dtype=np.float32)
+    kept, dropped, info = gpu.dedup_exact_gpu_report(x, 0.9, block=256, vram_fraction=0.3)
+    assert calls == [
+        {
+            "threshold": 0.9,
+            "exact": True,
+            "device": "gpu",
+            "tie_break": "index",
+            "block_size": 256,
+            "cpu_fallback": False,
+            "gpu_memory_strict": True,
+            "gpu_memory_fraction": 0.3,
+        }
+    ]
+    assert kept == [0, 2] and dropped == {1: (0, 1.0)}
+    assert info == {"check_device": "gpu", "check_fallback_code": None}
+    assert gpu.dedup_exact_gpu(x, 0.9, block=256, vram_fraction=0.3) == (kept, dropped)
+
+
+def test_dedup_exact_gpu_report_empty_before_torch(monkeypatch):
+    from emeans_server.core import gpu
+
+    monkeypatch.setitem(sys.modules, "torch", None)
+    out = gpu.dedup_exact_gpu_report(np.zeros((0, 4), np.float32), 0.9)
+    assert out == ([], {}, {"check_device": "gpu", "check_fallback_code": None})
+
+
+def test_cpu_exact_dedup_imports_no_gpu_stack():
+    import subprocess
+    import textwrap
+
+    code = textwrap.dedent(
+        """
+        import base64, sys
+        import numpy as np
+        from fastapi.testclient import TestClient
+        import emeans_server.core.gpu
+        from emeans_server.app import create_app
+        from emeans_server.settings import Settings
+        x = np.random.default_rng(0).normal(size=(40, 8)).astype('<f4')
+        v = {"dtype": "float32", "shape": [40, 8], "data": base64.b64encode(x.tobytes()).decode()}
+        c = TestClient(create_app(Settings(api_key="k")))
+        h = {"Authorization": "Bearer k"}
+        for method in ("exact", "auto"):
+            r = c.post("/dedup", json={"vectors": v, "method": method}, headers=h)
+            assert r.status_code == 200 and r.json()["meta"]["backend"] == "cpu"
         bad = [m for m in ("torch", "emeans_rocm") if m in sys.modules]
         assert not bad, bad
         """

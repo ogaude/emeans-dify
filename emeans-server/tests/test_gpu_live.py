@@ -13,7 +13,14 @@ from fastapi.testclient import TestClient
 
 torch = pytest.importorskip("torch")
 
-from test_core_parity import DEDUP_SIM_TOL, assert_guard, data, guard, one_cluster
+from test_core_parity import (
+    DEDUP_SIM_TOL,
+    assert_guard,
+    data,
+    exact_copy_sets,
+    guard,
+    one_cluster,
+)
 from test_gpu_parity_live import product_error
 
 from emeans_server.app import create_app
@@ -133,7 +140,7 @@ def test_api_fallback_live(clustered, monkeypatch):
     def boom(*a, **kw):
         raise RuntimeError("hip failure")
 
-    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact_gpu", boom)
+    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact_gpu_report", boom)
     x = clustered(2000, D, 200)
     r = _client().post("/dedup", json={"vectors": b64(x), "method": "exact"}, headers=AUTH)
     m = r.json()["meta"]
@@ -364,3 +371,39 @@ def test_api_exact_dedup_matches_v10_gpu(clustered):
     for j, (rep, sim) in got[1].items():
         if j in want_big[1] and want_big[1][j][0] == rep:
             assert abs(sim - want_big[1][j][1]) <= DEDUP_SIM_TOL
+
+
+def test_api_exact_memory_estimate_falls_back_live(clustered):
+    x = clustered(25000, D, 2500, seed=3, noise=0.15)
+    b = _post_exact(_client(), x, 0.95)  # warm-up
+    assert b["meta"]["backend"] == "rocm"
+    before = torch.cuda.memory_reserved()
+    b = _post_exact(_client(gpu_vram_fraction=1e-6), x, 0.95)
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert b["kept"] == dedup_exact(x, 0.95)[0]
+    assert torch.cuda.memory_reserved() == before
+    # No cooldown: a client at the default fraction still runs on the GPU.
+    m = _post_exact(_client(), x, 0.95)["meta"]
+    assert m["backend"] == "rocm" and "fallback_reason" not in m
+    assert torch.cuda.memory_reserved() == before
+
+
+def test_api_exact_threshold_one_drops_every_copy_live():
+    c = _client()
+    sets = exact_copy_sets()
+    assert _post_exact(c, sets[0][1], 1.0)["meta"]["backend"] == "rocm"  # warm-up
+    before = torch.cuda.memory_reserved()
+    for name, x in sets:
+        b = _post_exact(c, x, 1.0)
+        assert b["meta"]["backend"] == "rocm", name
+        assert len(b["kept"]) == 250, name
+        first = {}
+        for i, row in enumerate(x):
+            first.setdefault(row.tobytes(), i)
+        assert sorted(first.values()) == b["kept"], name
+        for r in b["dropped"]:
+            assert r["kept_index"] == first[x[r["index"]].tobytes()], name
+            assert abs(r["similarity"] - 1.0) <= DEDUP_SIM_TOL, name
+        assert torch.cuda.memory_reserved() == before
+        print(f"threshold=1.0 {name}: GPU route keeps {len(b['kept'])}")

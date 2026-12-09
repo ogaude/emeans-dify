@@ -298,6 +298,20 @@ def test_threshold_one_drops_every_exact_copy():
             assert abs(sim - 1.0) <= DEDUP_SIM_TOL, (name, sim)
 
 
+def test_threshold_one_exact_drops_every_exact_copy():
+    """Exact dedup on emeans-core at threshold 1.0 drops every exact copy (owner: switch-both)."""
+    for name, x in exact_copy_sets():
+        kept, dropped = dedup_mod.dedup_exact(x, 1.0)
+        assert len(kept) == 250, name
+        first = {}
+        for i, row in enumerate(x):
+            first.setdefault(row.tobytes(), i)
+        assert sorted(first.values()) == kept, name
+        for j, (rep, sim) in dropped.items():
+            assert rep == first[x[j].tobytes()], name
+            assert abs(sim - 1.0) <= DEDUP_SIM_TOL, (name, sim)
+
+
 @pytest.mark.parametrize("d", [64, 384])
 def test_dedup_hybrid_uneven_centroids(d):
     """Core ranks clusters against centroids divided by their norms: same as v1.0 given those."""
@@ -345,6 +359,15 @@ def test_core_called_with_planned_arguments(monkeypatch):
         "block_size": 1,
         "device": "cpu",
         "tie_break": "index",
+    }
+    monkeypatch.setattr(emeans_core, "dedup", record("dedup_exact", emeans_core.dedup))
+    dedup_mod.dedup_exact(x, 0.95, block=0)
+    assert calls["dedup_exact"] == {
+        "threshold": 0.95,
+        "exact": True,
+        "device": "cpu",
+        "tie_break": "index",
+        "block_size": 1,
     }
 
 
