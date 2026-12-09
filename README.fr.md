@@ -333,6 +333,9 @@ emeans-rocm 0.2.11 :
 | Clustering e-means, N = 10 000, k = 200 | 0,374 s | 0,027 s (BF16 centré) | GPU, 13,6x |
 | Clustering e-means, N = 1 000 000, k = 20 000 | 645 s | 3,3 s (BF16 centré), 23,8 s (FP32) | GPU, environ 197x |
 
+Les lignes de dédup exacte ont été mesurées avec le code exact de la v1.0 ; la dédup exacte passe
+désormais par emeans-core sur le CPU et sur le GPU (voir [emeans-server/README.md](emeans-server/README.md)).
+
 La dédup exacte sur GPU a donné la même liste conservée et la même table de suppressions que le
 CPU dans les 18 cellules mesurées (données à marge sûre ; les paires limites peuvent différer, voir
 plus haut). L'inertie par point du clustering GPU reste à moins de 0,005 de celle d'e-means sur

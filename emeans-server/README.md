@@ -90,6 +90,13 @@ hybrid is requested but the probe would cover every cluster, the service runs ex
 `meta.fallback_reason` to `probe_covers_all_clusters`. A hybrid run adds `meta.hybrid` (`k`,
 `k_nonempty`, `neighbor_clusters`, `block_cluster_size`) and `timings_ms.cluster`.
 
+Exact dedup (and `auto`, which resolves to exact) runs through emeans-core's `dedup(exact=True)`
+on the CPU and on the GPU, with the same leader rule: each row is compared with every earlier kept
+row and dropped when its best similarity is at least `threshold - tolerance`. Similarities near
+that cut are computed again in float64, so at threshold 1.0 every exact copy drops. This changes
+v1.0 behaviour: the v1.0 FP32 exact path could keep copies at threshold 1.0 (873 of 1,000 rows kept
+on one 384-d test set with 250 distinct rows).
+
 Hybrid dedup clusters the rows with e-means, then compares each row with earlier kept rows in
 its own cluster plus the `neighbor_clusters` other clusters whose centroids are most similar to
 that row (the neighbours are chosen per point, not per cluster, so a near-duplicate whose
@@ -119,15 +126,17 @@ neighbours):
 
 Hybrid was slower at every n tested (even 5 neighbours: 38.8 s vs 35.2 s at 200k), so no
 crossover was found up to 200k. The default of 16 neighbours costs 3 to 11 times exact on CPU.
-Exact memory is linear in n (peak about 2.2 GB at 200k), never n x n. Recall caveat: on
+Exact memory, measured with the v1.0 code, is linear in n (peak about 2.2 GB at 200k), never n x n. Recall caveat: on
 low-contrast data hybrid recall at 100k was only 0.73, 0.80 and 0.85 for 5, 10 and 16
 neighbours. Hybrid also loses on gfx1200 (see "GPU results"), so `auto` is exact there too.
 Since v1.1, hybrid clustering and the check run through emeans-core 0.2.5, with the same kept rows
 and representatives as the v1.0 code in every parity case, and take about half as long: on another
 synthetic 384-d corpus (threshold 0.95, cluster size 50, 16 neighbours, `OMP_NUM_THREADS=4`,
 medians of 5 runs) clustering plus hybrid took 0.72 s instead of 1.46 s at 20k rows and 2.61 s
-instead of 5.17 s at 50k, while exact took 0.51 s and 2.35 s, so `auto` stays exact. Exact dedup
-still uses the sidecar's own code.
+instead of 5.17 s at 50k. Exact dedup also runs through emeans-core since v1.1: on the same data
+and conditions (medians of 5 alternating runs) the v1.0 exact code took 0.51 s and 2.35 s and
+emeans-core 0.75 s and 4.33 s at 20k and 50k rows; on 10,000 real 768-d rows, 0.34 s against
+0.29 s. `auto` stays exact.
 Known limitation: hybrid's blocking clustering always runs on CPU (through emeans-core, which
 runs `faiss.contrib.e_means.NumpyEmeans`) and `meta.backend` stays `cpu`; there is no GPU
 clustering path for dedup yet.
@@ -223,8 +232,9 @@ context.
 What runs on the GPU, when `EMEANS_DEVICE` is not `cpu`, a GPU is usable and `n >= EMEANS_GPU_MIN_N`
 (default `20000`; it must be at most `EMEANS_MAX_VECTORS` or startup fails):
 
-- exact `/dedup` (including `method: auto`, which always resolves to exact): FP32 matmuls with
-  TF32 off and fixed preallocated buffers, same leader rule as the CPU path;
+- exact `/dedup` (including `method: auto`, which always resolves to exact): emeans-core's
+  `dedup(exact=True)` on the GPU (FP32 candidate pass, float64 recheck near the cut), same leader
+  rule as the CPU path;
 - `/cluster` with `k < n`: emeans-core's `fit` with `bf16-centered`, which uses
   `emeans_rocm.QuantizedEmeans` with the centered BF16 cast (`meta.quantizer: "bf16_centered"`, or
   the precision emeans-core fell back to; `meta.engine: "emeans_rocm.QuantizedEmeans"`), labels and
@@ -235,14 +245,14 @@ Hybrid dedup (blocking clustering and per-row loop) and `/diversify` always run 
 path is a fast path, never a requirement: any GPU error returns the CPU result with
 `meta.backend: "cpu"` and `meta.fallback_reason: "gpu_error"` (only the exception class name is
 logged), and puts the GPU in a cooldown of `EMEANS_GPU_COOLDOWN_S` seconds (default `300`)
-during which requests run on CPU. When the planned buffers for exact dedup or `/cluster` exceed
-`EMEANS_GPU_VRAM_FRACTION` (default `0.5`) of free VRAM, or the GPU runs out of memory anyway
-(torch `OutOfMemoryError`, for example because another process holds VRAM), the request runs on
-CPU with `fallback_reason: "gpu_vram"` and no cooldown. The exact dedup plan counts its
-preallocated FP32 buffers plus 10 % and 96 MiB for the gather copy and the matmul workspace
-(2.36 GB planned against 2.14 GB measured at n = 200,000, d = 768). The `/cluster` plan is
-emeans-core's memory estimate (training, centre fit, labelling) against `EMEANS_GPU_VRAM_FRACTION`
-of free VRAM; the out-of-memory fallback covers the rest.
+during which requests run on CPU. When emeans-core's memory estimate for exact dedup or
+`/cluster` (for `/cluster`: training, centre fit, labelling) exceeds `EMEANS_GPU_VRAM_FRACTION`
+(default `0.5`) of free VRAM, or the GPU runs out of memory anyway (torch `OutOfMemoryError`, for
+example because another process holds VRAM), the request runs on CPU with
+`fallback_reason: "gpu_vram"` and no cooldown. A GPU exact dedup check that fails once started is
+redone by emeans-core on the CPU; the response then reports `meta.backend: "cpu"` with
+`fallback_reason: "gpu_vram"` (out of memory) or `"gpu_error"` (any other failure, which also
+starts the cooldown).
 
 `/health` `backend` is the stack a large request would use right now (`rocm`, `cuda` or `cpu`),
 independent of n; it is `cpu` for `EMEANS_DEVICE=cpu`, an unusable GPU, or during a cooldown
@@ -286,10 +296,12 @@ Observed `/health` from the container on the RX 9060 XT:
 With `EMEANS_GPU_MIN_N` (default 20000) rows or more, exact `/dedup` and `/cluster` (k < n)
 report `meta.backend: "rocm"`; smaller requests, hybrid dedup and `/diversify` stay on CPU.
 
-What "same result as CPU" means for exact dedup: identical kept and dropped sets on
-margin-safe data (no pair within 1e-5 of the threshold cut), similarities within 1e-5, and
-boundary pairs within 1e-6 of the cut may differ (FP32 GEMM on the GPU does not round like the
-CPU BLAS). The local `gpu` tests in `tests/test_gpu_live.py` check this; run them with
+What "same result as CPU" means for exact dedup: both paths are emeans-core, with a float64
+recheck of similarities near the cut, so only a pair within FP32 rounding of the cut can be
+decided differently. Measured against the v1.0 GPU code on an RX 9060 XT (threshold 0.95): equal
+kept rows and representatives at 20k synthetic 384-d rows and on a margin-safe clustered 25k set,
+and one row at the cut at 50k (float64 similarity 1.24e-7 below it, where emeans-core agrees with
+float64). The local `gpu` tests in `tests/test_gpu_live.py` check this; run them with
 `python -m pytest -o addopts="" -m gpu tests/test_gpu_live.py` inside an environment that has the
 ROCm torch wheel.
 
@@ -434,7 +446,8 @@ over their own centroids in every row. The BF16 default does not: its recall fal
 than native FP32 at 215k (0.17 s against 0.62 s). Recall of every variant still falls with n,
 so hybrid's own limit is unchanged and `auto` stays exact.
 
-What the sidecar runs on the GPU now: exact `/dedup` (`dedup_exact_gpu`) and `/cluster` (centered
+What the sidecar runs on the GPU now: exact `/dedup` (emeans-core's exact check, which replaced the
+sidecar's v1.0 `dedup_exact_gpu` code) and `/cluster` (centered
 BF16 cast for training, FP32 final assignment) when the GPU is available and n is at least
 `EMEANS_GPU_MIN_N`. Hybrid dedup (blocking and the per-row loop) and `/diversify` run on the CPU.
 `/cluster` with `k >= n` never calls the GPU: the sidecar clamps k to n and returns one row per
@@ -449,6 +462,9 @@ Applied:
   2.5x faster at 20k with GPU exact; below that the time saved is under 0.1 s).
 - GPU exact dedup (FP32 matmul, same leader rule) is built (`dedup_exact_gpu`) and measured in
   the 0.2.11 re-run above; GPU hybrid is not built.
+
+The timings in this section were measured with the v1.0 code; since v1.1 exact dedup runs through
+emeans-core on the CPU and the GPU.
 
 Note for future GPU exact dedup in emeans-dify (ours, not an emeans-rocm bug): the prototype's
 per-block similarity matrix changed size every block, so the torch caching allocator reserved up

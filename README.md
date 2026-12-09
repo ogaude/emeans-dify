@@ -311,6 +311,9 @@ Measured on an AMD Radeon RX 9060 XT (gfx1200, 16 GB), torch 2.14.0+rocm10.1.0, 
 | e-means clustering, N = 10,000, k = 200 | 0.374 s | 0.027 s (centered BF16) | GPU, 13.6x |
 | e-means clustering, N = 1,000,000, k = 20,000 | 645 s | 3.3 s (centered BF16), 23.8 s (FP32) | GPU, about 197x |
 
+The exact dedup rows were measured with the v1.0 exact code; exact dedup now runs through
+emeans-core on the CPU and the GPU (see [emeans-server/README.md](emeans-server/README.md)).
+
 Exact dedup on the GPU gave the same kept list and dropped map as the CPU in all 18 measured
 cells (margin-safe data; boundary pairs may differ, see above). GPU clustering inertia per point
 stays within 0.005 of CPU e-means in every cell with N >= 10k. Peak VRAM at N = 1M, k = 20,000 was
