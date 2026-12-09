@@ -1,11 +1,11 @@
 import time
 from dataclasses import dataclass
 
+import emeans_core
 import numpy as np
-from faiss.contrib.e_means import NumpyEmeans
 
 # e-means cluster revival: clusters below this fraction of the mean mass are re-seeded. Passed
-# explicitly to NumpyEmeans (its own `None` default means 0.1, or 0 when d <= 2). Shared by
+# explicitly to emeans-core (its own `None` default means 0.1, or 0 when d <= 2). Shared by
 # /cluster (as the request default) and /diversify.
 DEFAULT_UNUSED_THRESHOLD = 0.1
 
@@ -39,8 +39,12 @@ def cluster(
     nepochs: int = 5,
     unused_threshold: float = DEFAULT_UNUSED_THRESHOLD,
 ) -> ClusterResult:
-    """Cluster unit-norm rows with e-means (spherical, cosine). Labels come from assign."""
-    n, d = x.shape
+    """Cluster unit-norm rows with e-means (spherical, cosine) on the CPU, through emeans-core.
+
+    Labels and similarities come from an FP32 assignment to the final centroids. ``init`` and
+    ``nepochs`` are always passed: emeans-core's own defaults would change results.
+    """
+    n = x.shape[0]
     k = max(1, min(int(k), n))
     if k == n:
         # One row per cluster. Upstream e-means cluster revival does not always return a
@@ -57,26 +61,23 @@ def cluster(
             assign_ms=(time.perf_counter() - t0) * 1000,
             trained=False,
         )
-    em = NumpyEmeans(
-        d,
+    out = emeans_core.fit(
+        x,
         k,
+        spherical=True,
+        device="cpu",
+        init="sample",
         nepochs=nepochs,
         seed=seed,
-        spherical=True,
         unused_threshold=unused_threshold,
     )
-    t0 = time.perf_counter()
-    em.train(x)
-    t1 = time.perf_counter()
-    similarities, labels = em.assign(x)
-    t2 = time.perf_counter()
-    labels = np.asarray(labels, dtype=np.int64)
+    labels = np.asarray(out.labels, dtype=np.int64)
     return ClusterResult(
         labels=labels,
-        centroids=np.ascontiguousarray(em.centroids, dtype=np.float32),
-        similarities=np.asarray(similarities, dtype=np.float32),
+        centroids=np.ascontiguousarray(out.centroids, dtype=np.float32),
+        similarities=np.asarray(out.scores, dtype=np.float32),
         sizes=np.bincount(labels, minlength=k).astype(np.int64),
         k=k,
-        train_ms=(t1 - t0) * 1000,
-        assign_ms=(t2 - t1) * 1000,
+        train_ms=out.info["train_ns"] / 1e6,
+        assign_ms=out.info["assign_ns"] / 1e6,
     )

@@ -12,9 +12,13 @@ first passes a guard computed in float64 (05-CONTEXT D-10a):
   a3  every dropped row's best candidate leads the second by more than 1e-5.
 """
 
+import subprocess
+import sys
+import textwrap
 from functools import cache
 from pathlib import Path
 
+import emeans_core
 import numpy as np
 import pytest
 import reference_v10 as ref
@@ -242,6 +246,90 @@ def test_threshold_one_exact_copies_v10_counts():
 def blocking_for(x):
     res = ref.cluster(x, resolve_k(len(x), None, 50))
     return res.labels, res.centroids
+
+
+def test_threshold_one_drops_every_exact_copy():
+    """D-11: on emeans-core, hybrid dedup at threshold 1.0 drops every exact copy."""
+    for name, x in exact_copy_sets():
+        labels, centroids = blocking_for(x)
+        kept, dropped = dedup_mod.dedup_hybrid(x, 1.0, labels, centroids, 16)
+        assert len(kept) == 250, name
+        first = {}
+        for i, row in enumerate(x):
+            first.setdefault(row.tobytes(), i)
+        assert sorted(first.values()) == kept, name
+        for j, (rep, sim) in dropped.items():
+            assert rep == first[x[j].tobytes()], name
+            assert abs(sim - 1.0) <= DEDUP_SIM_TOL, (name, sim)
+
+
+@pytest.mark.parametrize("d", [64, 384])
+def test_dedup_hybrid_uneven_centroids(d):
+    """Core ranks clusters against centroids divided by their norms: same as v1.0 given those."""
+    x = corpus(d)
+    labels, centroids = blocking("corpus", d)
+    scale = np.random.default_rng(9).uniform(0.5, 2.0, size=(len(centroids), 1))
+    uneven = (centroids * scale).astype(np.float32)
+    norms = np.linalg.norm(uneven, axis=1, keepdims=True)
+    unit_c = (uneven / norms).astype(np.float32)
+    kept, dropped = ref.dedup_hybrid(x, 0.95, labels, unit_c, 2)
+    assert_guard(guard(x, 0.95, labels, unit_c, 2, kept, dropped))
+    got = dedup_mod.dedup_hybrid(x, 0.95, labels, uneven, 2)
+    assert_same_dedup(got, (kept, dropped))
+
+
+def test_core_called_with_planned_arguments(monkeypatch):
+    """D-03 and D-04: the keyword values passed to emeans-core."""
+    calls = {}
+
+    def record(name, fn):
+        def wrapper(*args, **kw):
+            calls[name] = kw
+            return fn(*args, **kw)
+
+        return wrapper
+
+    monkeypatch.setattr(emeans_core, "fit", record("fit", emeans_core.fit))
+    monkeypatch.setattr(emeans_core, "dedup", record("dedup", emeans_core.dedup))
+    x = corpus(64)
+    res = cluster_mod.cluster(x, 40, seed=7, nepochs=12, unused_threshold=0.4)
+    assert calls["fit"] == {
+        "spherical": True,
+        "device": "cpu",
+        "init": "sample",
+        "nepochs": 12,
+        "seed": 7,
+        "unused_threshold": 0.4,
+    }
+    dedup_mod.dedup_hybrid(x, 0.95, res.labels, res.centroids, -3, block=0)
+    kw = calls["dedup"]
+    assert kw.pop("blocking")[0] is res.labels
+    assert kw == {
+        "threshold": 0.95,
+        "neighbor_clusters": 0,
+        "block_size": 1,
+        "device": "cpu",
+        "tie_break": "index",
+    }
+
+
+def test_core_paths_import_no_gpu_stack():
+    code = textwrap.dedent(
+        """
+        import sys
+        import numpy as np
+        from emeans_server.core.cluster import cluster
+        from emeans_server.core.dedup import dedup_hybrid
+        rng = np.random.default_rng(0)
+        x = rng.normal(size=(600, 32)).astype(np.float32)
+        x /= np.linalg.norm(x, axis=1, keepdims=True)
+        res = cluster(x, 12)
+        dedup_hybrid(x, 0.9, res.labels, res.centroids, 2)
+        bad = [m for m in ("torch", "emeans_rocm") if m in sys.modules]
+        assert not bad, bad
+        """
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # ---------- HTTP level ----------

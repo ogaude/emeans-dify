@@ -1,3 +1,4 @@
+import emeans_core
 import numpy as np
 
 TOL = 1e-6
@@ -67,47 +68,28 @@ def dedup_hybrid(
     """Leader-rule dedup that compares each row only with kept rows in nearby clusters.
 
     Each row is compared with earlier kept rows in its own cluster (``labels``) and in the
-    ``neighbor_clusters`` other clusters whose centroids are most similar to that row. Every
-    drop decision is an FP32 dot product against an earlier kept row, at least
-    ``threshold - TOL``. Only earlier kept rows can drop a row, so this never drops a row that
-    is not a duplicate. It can miss a drop and keep a near-duplicate that exact would drop;
-    that extra kept row may then drop a later row that exact keeps, so the kept set can differ
-    from exact (a different representative), not only grow.
+    ``neighbor_clusters`` other clusters whose centroids (divided by their norms) are most similar
+    to that row. A row drops when its best similarity to an earlier kept row is at least
+    ``threshold - TOL``; similarities that close to the cut are computed again in float64. Only
+    earlier kept rows can drop a row, so this never drops a row that is not a duplicate. It can
+    miss a drop and keep a near-duplicate that exact would drop; that extra kept row may then drop
+    a later row that exact keeps, so the kept set can differ from exact (a different
+    representative), not only grow. Runs on the CPU through emeans-core.
     """
     n, _ = x.shape
     if n == 0:
         return [], {}
-    block = max(1, int(block))
-    k = len(centroids)
-    m = max(0, int(neighbor_clusters))
-    probes = min(m + 1, k)
-    cut = threshold - TOL
-    per_cluster: list[list[int]] = [[] for _ in range(k)]
-    kept: list[int] = []
-    dropped: dict[int, tuple[int, float]] = {}
-    for b0 in range(0, n, block):
-        blk = x[b0 : b0 + block]
-        own = labels[b0 : b0 + block]
-        if probes < k:
-            sc = blk @ centroids.T
-            sc[np.arange(len(blk)), own] = np.inf
-            top = np.argpartition(-sc, probes - 1, axis=1)[:, :probes]
-        else:
-            top = np.broadcast_to(np.arange(k), (len(blk), k))
-        for r in range(len(blk)):
-            j = b0 + r
-            parts = [per_cluster[c] for c in top[r] if per_cluster[c]]
-            if parts:
-                cand = np.sort(np.fromiter((i for p in parts for i in p), np.int64))
-                sims = x[cand] @ x[j]
-                a = int(sims.argmax())
-                best = float(sims[a])
-                if best >= cut:
-                    dropped[j] = (int(cand[a]), _clip(best))
-                    continue
-            kept.append(j)
-            per_cluster[int(own[r])].append(j)
-    return kept, dropped
+    report = emeans_core.dedup(
+        x,
+        threshold=threshold,
+        blocking=(labels, centroids),
+        neighbor_clusters=max(0, int(neighbor_clusters)),
+        block_size=max(1, int(block)),
+        device="cpu",
+        tie_break="index",
+    )
+    dropped = {int(d.index): (int(d.kept_index), _clip(d.score)) for d in report.drops}
+    return [int(i) for i in report.kept], dropped
 
 
 def _clip(v) -> float:

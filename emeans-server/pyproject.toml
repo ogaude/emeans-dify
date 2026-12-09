@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "numpy>=2.5.5",
     "faiss-cpu>=1.16.0",
+    "emeans-core>=0.2.5,<0.3",
 ]
 
 [project.optional-dependencies]

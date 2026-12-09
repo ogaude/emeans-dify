@@ -61,6 +61,19 @@ wheels = [
 ]
 
 [[package]]
+name = "emeans-core"
+version = "0.2.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "faiss-cpu" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c7/3a/bd25509fa1063bec33c352715abfaf6b12b6807a10c0746daca41b3be640/emeans_core-0.2.5.tar.gz", hash = "sha256:4bd1227951fe54b1d511e2deeb168500d4177c71ffd0268a3170f7c13220d782", size = 192910, upload-time = "2026-12-09T14:43:19.821Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a1/02/6041d8bd1f413ce31d81cb7ca12c17326d2df5d6ea073335e5bd1f59d106/emeans_core-0.2.5-py3-none-any.whl", hash = "sha256:01a8ec771d98acc0adac8b41222a4c1e81be6f6c1b612b2f0b536a00cd25f36b", size = 106175, upload-time = "2026-12-09T14:43:18.26Z" },
+]
+
+[[package]]
 name = "emeans-rocm"
 version = "0.2.11"
 source = { registry = "https://pypi.org/simple" }
@@ -78,6 +91,7 @@ name = "emeans-server"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "emeans-core" },
     { name = "faiss-cpu" },
     { name = "fastapi" },
     { name = "numpy" },
@@ -100,6 +114,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "emeans-core", specifier = ">=0.2.5,<0.3" },
     { name = "emeans-rocm", marker = "extra == 'rocm'", specifier = ">=0.2.11" },
     { name = "faiss-cpu", specifier = ">=1.16.0" },
     { name = "fastapi", specifier = ">=0.165,<0.200" },
