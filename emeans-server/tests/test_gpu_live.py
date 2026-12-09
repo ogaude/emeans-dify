@@ -174,9 +174,14 @@ def test_gpu_dedup_memory_stable(clustered):
 
 
 def test_gpu_reserved_memory_returns_after_call(clustered):
-    """The sidecar gives the request's VRAM back once a call returns (WR-01)."""
+    """The sidecar gives the request's VRAM back once a call returns (WR-01).
+
+    One warm-up call of each function comes first: the matmul workspace stays reserved after
+    the first GPU product, so the baseline is taken after it.
+    """
     x = clustered(20000, D, 2000, seed=11, noise=0.15)
-    torch.cuda.empty_cache()
+    dedup_exact_gpu(x, 0.95)
+    cluster_gpu(x, 64)
     before = torch.cuda.memory_reserved()
     dedup_exact_gpu(x, 0.95)
     assert torch.cuda.memory_reserved() == before

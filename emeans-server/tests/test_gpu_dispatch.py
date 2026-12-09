@@ -104,6 +104,20 @@ def post_cluster(c, x, **body):
     return c.post("/cluster", json={"vectors": b64(x), **body}, headers=AUTH)
 
 
+def assert_cpu_answer(body, x, k):
+    """The response is the CPU answer: cluster() on the same rows and request defaults."""
+    import base64
+
+    import numpy as np
+
+    from emeans_server.core.cluster import cluster
+
+    want = cluster(x, k, seed=1234, nepochs=5, unused_threshold=0.1)
+    assert np.array_equal(np.asarray(body["labels"], dtype=np.int64), want.labels)
+    cent = np.frombuffer(base64.b64decode(body["centroids"]["data"]), dtype="<f4")
+    assert np.array_equal(cent.reshape(want.centroids.shape), want.centroids)
+
+
 def fake_cluster(monkeypatch, behavior=None):
     from emeans_server.core.cluster import cluster
 
@@ -155,6 +169,7 @@ def test_cluster_gpu_error_falls_back(clustered, rocm, monkeypatch):
     m = r.json()["meta"]
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_error"
     assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans"
+    assert_cpu_answer(r.json(), x, 5)
     post_cluster(c, x, k=5)
     assert len(calls) == 1
 
@@ -180,9 +195,11 @@ def test_cluster_vram_pressure_falls_back_without_cooldown(clustered, rocm, monk
     calls = fake_cluster(monkeypatch, exc)
     x = clustered(60, 8, 5)
     c = client(gpu_vram_fraction=0.25)
-    m = post_cluster(c, x, k=5).json()["meta"]
+    b = post_cluster(c, x, k=5).json()
+    m = b["meta"]
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
     assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans"
+    assert_cpu_answer(b, x, 5)
     post_cluster(c, x, k=5)
     assert len(calls) == 2  # no cooldown: the GPU is tried again
     assert calls[0][2]["vram_fraction"] == 0.25
