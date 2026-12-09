@@ -1,4 +1,4 @@
-"""Parity of the sidecar's CPU clustering and hybrid dedup with the v1.0 code (tests/reference_v10.py).
+"""Parity of the sidecar's CPU clustering, hybrid and exact dedup with the v1.0 code (tests/reference_v10.py).
 
 The v1.0 functions are the references; the sidecar's own functions must give the same results:
 cluster labels, sizes and centroids equal, similarities within 1e-6; dedup kept rows and
@@ -30,7 +30,7 @@ from emeans_server.app import create_app
 from emeans_server.core import cluster as cluster_mod
 from emeans_server.core import dedup as dedup_mod
 from emeans_server.core.cluster import resolve_k
-from emeans_server.core.dedup import TOL, dedup_exact
+from emeans_server.core.dedup import TOL
 from emeans_server.settings import Settings
 from emeans_server.wire import VectorsIn, decode_vectors
 
@@ -206,6 +206,41 @@ def test_dedup_hybrid_parity(name, d, threshold, m, block):
     assert_same_dedup(got, want)
 
 
+def one_cluster(x):
+    """Blocking that makes every earlier kept row a candidate: what exact dedup compares.
+
+    One cluster (all labels 0) whose centroid is the normalised mean row, with m=0. The guard's
+    a2 then has nothing to check; a1 and a3 apply.
+    """
+    mean = np.asarray(x, dtype=np.float64).mean(axis=0, keepdims=True)
+    return np.zeros(len(x), np.int64), (mean / np.linalg.norm(mean)).astype(np.float32)
+
+
+@cache
+def guarded_exact(name, d, threshold, block):
+    x = data(name, d)
+    kept, dropped = ref.dedup_exact(x, threshold, block=block)
+    labels, centroids = one_cluster(x)
+    return guard(x, threshold, labels, centroids, 0, kept, dropped)
+
+
+@pytest.mark.parametrize("name", ["corpus", "ties"])
+@pytest.mark.parametrize("d", [64, 384])
+@pytest.mark.parametrize("threshold", [0.90, 0.95, 0.98])
+@pytest.mark.parametrize("block", [100, 1024])
+def test_dedup_exact_parity(name, d, threshold, block):
+    x = data(name, d)
+    assert_guard(guarded_exact(name, d, threshold, block))
+    got = dedup_mod.dedup_exact(x, threshold, block=block)
+    want = ref.dedup_exact(x, threshold, block=block)
+    assert_same_dedup(got, want)
+
+
+def test_dedup_exact_parity_empty():
+    x = np.zeros((0, 8), np.float32)
+    assert dedup_mod.dedup_exact(x, 0.9) == ref.dedup_exact(x, 0.9) == ([], {})
+
+
 def test_dedup_hybrid_parity_empty():
     x = np.zeros((0, 8), np.float32)
     c = np.zeros((1, 8), np.float32)
@@ -236,7 +271,7 @@ def test_threshold_one_exact_copies_v10_counts():
     for name, x in exact_copy_sets():
         labels, centroids = blocking_for(x)
         kh, _ = ref.dedup_hybrid(x, 1.0, labels, centroids, 16)
-        ke, _ = dedup_exact(x, 1.0)
+        ke, _ = ref.dedup_exact(x, 1.0)
         print(
             f"threshold=1.0 {name}: 250 distinct rows; v1.0 hybrid keeps {len(kh)}, exact keeps {len(ke)}"
         )
@@ -343,6 +378,7 @@ def use_references(monkeypatch):
     monkeypatch.setattr("emeans_server.api.cluster.cluster", ref.cluster)
     monkeypatch.setattr("emeans_server.api.dedup.cluster", ref.cluster)
     monkeypatch.setattr("emeans_server.api.dedup.dedup_hybrid", ref.dedup_hybrid)
+    monkeypatch.setattr("emeans_server.api.dedup.dedup_exact", ref.dedup_exact)
     monkeypatch.setattr("emeans_server.core.diversify.cluster", ref.cluster)
 
 
@@ -400,6 +436,21 @@ def test_http_dedup_hybrid_parity(monkeypatch):
     assert_same_json(new, old, DEDUP_SIM_TOL)
 
 
+@pytest.mark.parametrize("method", ["exact", "auto"])
+def test_http_dedup_exact_parity(monkeypatch, method):
+    x, threshold = corpus(384), 0.95
+    new, old = both(
+        monkeypatch, "/dedup", {"vectors": b64(x), "threshold": threshold, "method": method}
+    )
+    assert new["meta"]["method"] == old["meta"]["method"] == "exact"
+    assert new["meta"]["backend"] == "cpu"
+    xd = decode_vectors(VectorsIn(**b64(x)), Settings(api_key="test-key"))
+    labels, centroids = one_cluster(xd)
+    dropped = {r["index"]: (r["kept_index"], r["similarity"]) for r in old["dropped"]}
+    assert_guard(guard(xd, threshold, labels, centroids, 0, old["kept"], dropped))
+    assert_same_json(new, old, DEDUP_SIM_TOL)
+
+
 @pytest.mark.parametrize("fill", ["relevance", "round_robin"])
 def test_http_diversify_cluster_parity(monkeypatch, fill):
     x = corpus(64)[:200]
@@ -417,3 +468,4 @@ def test_http_diversify_cluster_parity(monkeypatch, fill):
 def test_reference_is_the_v10_code():
     src = Path(ref.__file__).read_text(encoding="utf-8")
     assert "NumpyEmeans(" in src and "def dedup_hybrid" in src
+    assert "def dedup_exact(" in src and "def _dedup_exact_gpu_impl" in src

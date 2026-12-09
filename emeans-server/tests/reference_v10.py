@@ -1,9 +1,10 @@
-"""The v1.0 cluster(), dedup_hybrid() and cluster_gpu(), copied unchanged as parity references.
+"""The v1.0 cluster(), dedup_hybrid(), dedup_exact(), dedup_exact_gpu() and cluster_gpu(), copied
+unchanged as parity references.
 
 The sidecar's own functions moved to emeans-core in v1.1; the parity tests compare them with
 these. Only the algorithms are copied: shared types and helpers come from emeans_server. The GPU
-function (with its VRAM estimate and assignment step) keeps torch and emeans_rocm imports inside
-the functions, so the CPU suite still imports this module.
+functions (with their VRAM estimates, the exact dedup buffers and the assignment step) keep torch
+and emeans_rocm imports inside the functions, so the CPU suite still imports this module.
 """
 
 import time
@@ -13,7 +14,11 @@ from faiss.contrib.e_means import NumpyEmeans
 
 from emeans_server.core.cluster import DEFAULT_UNUSED_THRESHOLD, ClusterResult
 from emeans_server.core.dedup import TOL, _clip
-from emeans_server.core.gpu import GpuMemoryBudgetExceeded, _run_then_release
+from emeans_server.core.gpu import _run_then_release
+
+
+class GpuMemoryBudgetExceeded(RuntimeError):
+    """The planned GPU buffers do not fit in the configured share of free VRAM."""
 
 
 def cluster(
@@ -65,6 +70,59 @@ def cluster(
         train_ms=(t1 - t0) * 1000,
         assign_ms=(t2 - t1) * 1000,
     )
+
+
+def dedup_exact(
+    x: np.ndarray, threshold: float, block: int = 1024
+) -> tuple[list[int], dict[int, tuple[int, float]]]:
+    """Leader-rule dedup over unit-norm rows, in index order.
+
+    A row is dropped when its best similarity to an earlier kept row is at least
+    ``threshold - TOL``; the representative is that best kept row.
+    """
+    n, d = x.shape
+    if n == 0:
+        return [], {}
+    block = max(1, int(block))
+    cap = max(1, min(n, block * 4))
+    kept_idx = np.empty(n, np.int64)
+    kept_mat = np.empty((cap, d), np.float32)
+    kept_n = 0
+    dropped: dict[int, tuple[int, float]] = {}
+    cut = threshold - TOL
+    for b0 in range(0, n, block):
+        blk = x[b0 : b0 + block]
+        if kept_n:
+            s = blk @ kept_mat[:kept_n].T
+            am = s.argmax(1)
+            mx = s[np.arange(len(blk)), am]
+        else:
+            am = np.zeros(len(blk), np.int64)
+            mx = np.full(len(blk), -2, np.float32)
+        gram = blk @ blk.T
+        local: list[int] = []
+        for r in range(len(blk)):
+            j = b0 + r
+            best_sim, best_idx = float(mx[r]), (int(kept_idx[am[r]]) if kept_n else -1)
+            if local:
+                gs = gram[r, local]
+                k = int(gs.argmax())
+                if best_idx < 0 or gs[k] > best_sim:
+                    best_sim, best_idx = float(gs[k]), b0 + local[k]
+            if best_idx >= 0 and best_sim >= cut:
+                dropped[j] = (best_idx, _clip(best_sim))
+                continue
+            local.append(r)
+        need = kept_n + len(local)
+        if need > len(kept_mat):
+            grown = np.empty((min(n, max(need, len(kept_mat) * 2)), d), np.float32)
+            grown[:kept_n] = kept_mat[:kept_n]
+            kept_mat = grown
+        for r in local:
+            kept_idx[kept_n] = b0 + r
+            kept_mat[kept_n] = blk[r]
+            kept_n += 1
+    return kept_idx[:kept_n].tolist(), dropped
 
 
 def dedup_hybrid(
@@ -216,3 +274,107 @@ def _cluster_gpu_impl(x, k, seed, nepochs, unused_threshold, device):
         assign_ms=(t2 - t1) * 1000,
         trained=True,
     )
+
+
+# Device-side workspace the buffer list below does not see: the BLAS handle and its matmul
+# workspace, the torch context's first allocations. Measured at about 84 MB on the smallest
+# inputs of benchmarks/results/gpu_dedup.jsonl.
+GPU_WORKSPACE_BYTES = 96 << 20
+
+
+def dedup_vram_bytes(n: int, d: int, block: int) -> int:
+    """Planned VRAM for dedup_exact_gpu, with a margin for what is not preallocated.
+
+    The preallocated FP32 buffers: the rows and the kept matrix (2 x 4nd), the block x n score
+    buffer and the block x block Gram buffer. Not preallocated: the `blk[rows]` gather copy
+    (block x d), the per-row max and argmax outputs, and the matmul workspace, covered by 10 %
+    on top plus GPU_WORKSPACE_BYTES. At n=200,000, d=768 this plans 2.36 GB against a measured
+    peak of 2.14 GB allocated.
+    """
+    block = max(1, min(block, n))
+    buffers = 2 * n * d + block * n + block * block + block * d + 4 * block
+    return int(1.1 * 4 * buffers) + GPU_WORKSPACE_BYTES
+
+
+def dedup_exact_gpu(
+    x: np.ndarray,
+    threshold: float,
+    block: int = 1024,
+    *,
+    vram_fraction: float = 0.5,
+    device: str = "cuda",
+) -> tuple[list[int], dict[int, tuple[int, float]]]:
+    """Leader-rule dedup on the GPU with fixed preallocated buffers, same rule as the CPU path.
+
+    All similarities are FP32 with TF32 off. Buffers are allocated once per request, so the
+    allocator never fragments across blocks. The argmax runs on the device; the sequential
+    leader decisions run on the host over one block at a time. On exactly equal similarities
+    the earliest kept row wins, as on the CPU path.
+    """
+    n, d = x.shape
+    if n == 0:
+        return [], {}
+    import torch
+
+    block = max(1, min(int(block), n))
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
+
+    free = torch.cuda.mem_get_info()[0]
+    if dedup_vram_bytes(n, d, block) > vram_fraction * free:
+        raise GpuMemoryBudgetExceeded("planned GPU buffers exceed the VRAM budget")
+
+    return _run_then_release(torch, _dedup_exact_gpu_impl, x, threshold, block, device)
+
+
+def _dedup_exact_gpu_impl(x, threshold, block, device):
+    import torch
+
+    n, d = x.shape
+    xg = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).to(device)
+    kept_mat = torch.empty((n, d), dtype=torch.float32, device=device)
+    s_buf = torch.empty(block * n, dtype=torch.float32, device=device)
+    gram_buf = torch.empty(block * block, dtype=torch.float32, device=device)
+    kept_idx = np.empty(n, np.int64)
+    kept_n = 0
+    dropped: dict[int, tuple[int, float]] = {}
+    cut = threshold - TOL
+    for b0 in range(0, n, block):
+        blk = xg[b0 : b0 + block]
+        b = blk.shape[0]
+        if kept_n:
+            s = s_buf[: b * kept_n].view(b, kept_n)
+            torch.matmul(blk, kept_mat[:kept_n].T, out=s)
+            # torch.argmax returns the first maximal index (documented); max(dim=1) does not
+            # promise which index it returns on ties. kept_mat is in index order, so the first
+            # maximum is the earliest kept row, as numpy.argmax picks on the CPU path.
+            am_t = s.argmax(dim=1)
+            mx_t = s.gather(1, am_t.unsqueeze(1)).squeeze(1)
+            mx = mx_t.cpu().numpy()
+            am = am_t.cpu().numpy()
+        else:
+            am = np.zeros(b, np.int64)
+            mx = np.full(b, -2, np.float32)
+        g = gram_buf[: b * b].view(b, b)
+        torch.matmul(blk, blk.T, out=g)
+        gram = g.cpu().numpy()
+        local: list[int] = []
+        for r in range(b):
+            j = b0 + r
+            best_sim, best_idx = float(mx[r]), (int(kept_idx[am[r]]) if kept_n else -1)
+            if local:
+                gs = gram[r, local]
+                k = int(gs.argmax())
+                if best_idx < 0 or gs[k] > best_sim:
+                    best_sim, best_idx = float(gs[k]), b0 + local[k]
+            if best_idx >= 0 and best_sim >= cut:
+                dropped[j] = (best_idx, _clip(best_sim))
+                continue
+            local.append(r)
+        if local:
+            rows = torch.as_tensor(local, dtype=torch.long, device=device)
+            kept_mat[kept_n : kept_n + len(local)] = blk[rows]
+            for r in local:
+                kept_idx[kept_n] = b0 + r
+                kept_n += 1
+    return kept_idx[:kept_n].tolist(), dropped

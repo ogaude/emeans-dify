@@ -7,10 +7,14 @@ Check `scripts/gpu_idle_check.sh` first.
 import emeans_core
 import numpy as np
 import pytest
+import reference_v10
 from conftest import b64
 from fastapi.testclient import TestClient
 
 torch = pytest.importorskip("torch")
+
+from test_core_parity import DEDUP_SIM_TOL, assert_guard, data, guard, one_cluster
+from test_gpu_parity_live import product_error
 
 from emeans_server.app import create_app
 from emeans_server.core import engine
@@ -18,6 +22,7 @@ from emeans_server.core.cluster import cluster
 from emeans_server.core.dedup import TOL, dedup_exact
 from emeans_server.core.gpu import cluster_gpu, dedup_exact_gpu
 from emeans_server.settings import Settings
+from emeans_server.wire import VectorsIn, decode_vectors
 
 pytestmark = [
     pytest.mark.gpu,
@@ -261,3 +266,101 @@ def test_cluster_gpu_error_cools_down_live(clustered, monkeypatch):
     m = _post_cluster(c, x)
     assert m["backend"] == "cpu" and "fallback_reason" not in m
     assert len(calls) == 1  # cooldown: the second request runs on the CPU
+
+
+# ---------- exact /dedup on the GPU against the v1.0 GPU code (tests/reference_v10.py) ----------
+
+EXACT_THRESHOLDS = (0.90, 0.95, 0.98)
+
+
+def _dropped_map(body: dict) -> dict:
+    return {r["index"]: (r["kept_index"], r["similarity"]) for r in body["dropped"]}
+
+
+def _assert_same_exact(body: dict, want: tuple) -> None:
+    kept, dropped = want
+    got = _dropped_map(body)
+    assert body["kept"] == kept, "kept rows differ"
+    assert got.keys() == dropped.keys(), "dropped rows differ"
+    for j, (rep, sim) in dropped.items():
+        assert got[j][0] == rep, f"row {j}: representative {got[j][0]} != {rep}"
+        assert abs(got[j][1] - sim) <= DEDUP_SIM_TOL
+        assert -1.0 <= got[j][1] <= 1.0
+
+
+def _post_exact(c, x, threshold) -> dict:
+    r = c.post(
+        "/dedup",
+        json={"vectors": b64(x), "threshold": threshold, "method": "exact"},
+        headers=AUTH,
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _status(kept_dropped: tuple, j: int):
+    rep = kept_dropped[1].get(j)
+    return ("kept", None) if rep is None else ("dropped", rep[0])
+
+
+def _rows_at_the_cut(x: np.ndarray, threshold: float, got: tuple, want: tuple) -> list[str]:
+    """Rows decided differently, each checked against phase 5 D-10b; returns one line per row.
+
+    A row may differ only when its deciding pair's float64 similarity is within
+    product_error(d) of `threshold - TOL` and the route's (emeans-core's) decision matches
+    float64, or when its representative is itself a differing row (the leader rule is
+    sequential, so one row at the cut changes the kept set seen by later rows).
+    """
+    x64 = x.astype(np.float64)
+    x64 /= np.linalg.norm(x64, axis=1, keepdims=True)
+    cut = threshold - TOL
+    pe = product_error(x.shape[1])
+    differing = [j for j in range(len(x)) if _status(got, j) != _status(want, j)]
+    lines = []
+    for j in differing:
+        (sg, rg), (sw, rw) = _status(got, j), _status(want, j)
+        if (rg is not None and rg in differing) or (rw is not None and rw in differing):
+            lines.append(f"row {j}: route {sg}/{rg}, v1.0 {sw}/{rw} (follows a differing row)")
+            continue
+        assert sg != sw, f"row {j}: both drop it, representatives {rg} and {rw}"
+        rep = rg if sg == "dropped" else rw
+        s64 = float(x64[j] @ x64[rep])
+        assert abs(s64 - cut) <= pe, f"row {j}: float64 {s64:.9f} is {s64 - cut:+.2e} from the cut"
+        assert (sg == "dropped") == (s64 >= cut), f"row {j}: the route disagrees with float64"
+        lines.append(f"row {j}: route {sg}, v1.0 {sw}, float64 {s64:.9f} ({s64 - cut:+.2e})")
+    return lines
+
+
+def test_api_exact_dedup_matches_v10_gpu(clustered):
+    s = Settings(api_key="k", device="auto", gpu_min_n=1000)
+    cases = []
+    for name in ("corpus", "ties"):
+        x = data(name, D)
+        xd = decode_vectors(VectorsIn(**b64(x)), s)
+        labels, centroids = one_cluster(xd)
+        for thr in EXACT_THRESHOLDS:
+            want = reference_v10.dedup_exact_gpu(xd, thr, block=s.dedup_block)
+            assert_guard(guard(xd, thr, labels, centroids, 0, *want))
+            cases.append((name, x, thr, want))
+    big = clustered(25000, D, 2500, seed=3, noise=0.15)
+    big_d = decode_vectors(VectorsIn(**b64(big)), s)
+    want_big = reference_v10.dedup_exact_gpu(big_d, 0.95, block=s.dedup_block)
+
+    c = TestClient(create_app(s))
+    assert _post_exact(c, cases[0][1], cases[0][2])["meta"]["backend"] == "rocm"  # warm-up
+    before = torch.cuda.memory_reserved()
+    for name, x, thr, want in cases:
+        b = _post_exact(c, x, thr)
+        assert b["meta"]["backend"] == "rocm", (name, thr)
+        assert "fallback_reason" not in b["meta"]
+        _assert_same_exact(b, want)
+        assert torch.cuda.memory_reserved() == before
+    b = _post_exact(c, big, 0.95)
+    assert b["meta"]["backend"] == "rocm"
+    assert torch.cuda.memory_reserved() == before
+    got = (b["kept"], _dropped_map(b))
+    for line in _rows_at_the_cut(big_d, 0.95, got, want_big):
+        print(f"exact 25k: {line}")
+    for j, (rep, sim) in got[1].items():
+        if j in want_big[1] and want_big[1][j][0] == rep:
+            assert abs(sim - want_big[1][j][1]) <= DEDUP_SIM_TOL
