@@ -14,11 +14,15 @@ def _clean_env(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_gpu_probe():
+    import emeans_core
+
     from emeans_server.core import engine
 
     engine.reset_probe_cache()
+    emeans_core.reset_backend_cache()
     yield
     engine.reset_probe_cache()
+    emeans_core.reset_backend_cache()
 
 
 @pytest.fixture

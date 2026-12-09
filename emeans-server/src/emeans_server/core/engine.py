@@ -3,19 +3,27 @@ import platform
 import threading
 import time
 
+import emeans_core
+
 from emeans_server.settings import Settings
 
 
 def probe_gpu_detail() -> tuple[str | None, str]:
-    """Return (backend or None, reason). Never raises: any GPU stack failure means CPU."""
+    """Return (backend or None, reason). Never raises: any GPU stack failure means CPU.
+
+    Asks emeans-core for a visible GPU and a usable emeans-rocm version. This imports torch
+    and starts a GPU context, but runs no kernel and no fit; from then on the process holds
+    that context (and shows as a KFD process on ROCm). Reasons are fixed strings or the
+    exception class name: core's `gpu_problem` text can hold device paths and visibility
+    settings, so it is never forwarded.
+    """
     try:
-        import torch
-
-        if not torch.cuda.is_available():
+        info = emeans_core.backend_info(include_gpu=True)
+        if not info["gpu_available"]:
             return None, "no GPU available"
-        import emeans_rocm  # noqa: F401
-
-        return ("rocm" if getattr(torch.version, "hip", None) else "cuda"), "GPU available"
+        if not info["emeans_rocm_usable"]:
+            return None, "emeans-rocm not usable"
+        return ("rocm" if emeans_core.detect_environment().is_rocm else "cuda"), "GPU available"
     except Exception as exc:  # noqa: BLE001  any GPU/CUDA/ROCm failure falls back to CPU
         return None, f"probe failed: {type(exc).__name__}"
 
@@ -31,7 +39,11 @@ _cooldown_until = 0.0
 
 
 def cached_probe() -> tuple[str | None, str]:
-    """Run the GPU probe once per process (it imports torch) and reuse the answer."""
+    """Run the GPU probe once per process and reuse the answer.
+
+    The probe imports torch and starts a GPU context; callers reach it only when
+    EMEANS_DEVICE != cpu, so the CPU mode never imports torch.
+    """
     global _probe_cache
     with _probe_lock:
         if _probe_cache is None:

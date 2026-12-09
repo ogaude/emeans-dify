@@ -1,3 +1,4 @@
+import importlib.util
 import subprocess
 import sys
 import textwrap
@@ -21,27 +22,109 @@ def auto() -> Settings:
     return Settings(api_key="k", device="auto", gpu_min_n=10)
 
 
-def fake_torch(exc):
-    class Cuda:
-        @staticmethod
-        def is_available():
+def core_info(gpu: bool, rocm_usable: bool) -> dict:
+    return {
+        "cpu_engine": "faiss",
+        "gpu_available": gpu,
+        "gpu_problem": None if gpu else "secret /dev/kfd HIP_VISIBLE_DEVICES=9",
+        "gpu_device": "Fake GPU" if gpu else None,
+        "gpu_engine": "emeans_rocm" if rocm_usable else None,
+        "emeans_rocm_usable": rocm_usable,
+        "emeans_rocm_supported": ">=0.2.12",
+        "gpu_threshold": 1e6,
+    }
+
+
+def fake_core(monkeypatch, *, gpu=True, rocm_usable=True, is_rocm=True, exc=None):
+    import types
+
+    import emeans_core
+
+    def backend_info(*, include_gpu=True):
+        assert include_gpu is True
+        if exc is not None:
             raise exc
+        return core_info(gpu, rocm_usable)
 
-    class T:
-        cuda = Cuda
+    def no_run(*a, **k):
+        raise AssertionError("the probe must not run anything")
 
-    return T
+    monkeypatch.setattr(emeans_core, "backend_info", backend_info)
+    monkeypatch.setattr(
+        emeans_core, "detect_environment", lambda: types.SimpleNamespace(is_rocm=is_rocm)
+    )
+    monkeypatch.setattr(emeans_core, "fit", no_run)
+    monkeypatch.setattr(emeans_core, "select_backend", no_run)
+
+
+def test_probe_no_gpu(monkeypatch):
+    fake_core(monkeypatch, gpu=False, rocm_usable=False)
+    assert engine.probe_gpu_detail() == (None, "no GPU available")
+
+
+def test_probe_gpu_without_usable_emeans_rocm(monkeypatch):
+    fake_core(monkeypatch, gpu=True, rocm_usable=False)
+    assert engine.probe_gpu_detail() == (None, "emeans-rocm not usable")
+    assert select_backend(1000, auto()) == "cpu"
+
+
+@pytest.mark.parametrize(("is_rocm", "want"), [(True, "rocm"), (False, "cuda")])
+def test_probe_names_rocm_or_cuda(monkeypatch, is_rocm, want):
+    fake_core(monkeypatch, is_rocm=is_rocm)
+    assert engine.probe_gpu_detail() == (want, "GPU available")
+    assert select_backend(1000, auto()) == want
 
 
 @pytest.mark.parametrize("exc", [ImportError("x"), RuntimeError("x"), FakeHipError("x")])
 def test_failing_probe_falls_back_to_cpu(monkeypatch, exc):
-    monkeypatch.setitem(sys.modules, "torch", fake_torch(exc))
+    fake_core(monkeypatch, exc=exc)
     assert select_backend(1000, auto()) == "cpu"
 
 
-def test_torch_import_error_falls_back(monkeypatch):
-    monkeypatch.setitem(sys.modules, "torch", None)
-    assert select_backend(1000, auto()) == "cpu"
+def test_probe_never_forwards_gpu_problem(monkeypatch):
+    fake_core(monkeypatch, gpu=False, rocm_usable=False)
+    r = TestClient(create_app(auto())).get("/health", headers=H)
+    assert r.json()["gpu"] == {"enabled": False, "reason": "no GPU available"}
+    assert "secret" not in r.text
+
+
+def test_health_reports_probe_failure_class_only(monkeypatch):
+    fake_core(monkeypatch, exc=FakeHipError("secret /dev/kfd"))
+    r = TestClient(create_app(auto())).get("/health", headers=H)
+    assert r.json()["gpu"] == {"enabled": False, "reason": "probe failed: FakeHipError"}
+    assert "secret" not in r.text
+    assert r.json()["backend"] == "cpu"
+
+
+def test_health_reports_emeans_rocm_not_usable(monkeypatch):
+    fake_core(monkeypatch, gpu=True, rocm_usable=False)
+    j = TestClient(create_app(auto())).get("/health", headers=H).json()
+    assert j["gpu"] == {"enabled": False, "reason": "emeans-rocm not usable"}
+    assert j["backend"] == "cpu"
+
+
+def test_device_cpu_never_calls_backend_info(monkeypatch):
+    import emeans_core
+
+    def boom(*a, **k):
+        raise AssertionError("backend_info must not run with EMEANS_DEVICE=cpu")
+
+    monkeypatch.setattr(emeans_core, "backend_info", boom)
+    monkeypatch.setattr(emeans_core, "detect_environment", boom)
+    s = Settings(api_key="k", device="cpu", gpu_min_n=1)
+    assert select_backend(10**6, s) == "cpu"
+    j = TestClient(create_app(s)).get("/health", headers=H).json()
+    assert j["gpu"] == {"enabled": False, "reason": "EMEANS_DEVICE=cpu"}
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("torch") is not None, reason="needs an environment without torch"
+)
+def test_real_backend_info_without_torch_reports_no_gpu():
+    assert engine.probe_gpu_detail() == (None, "no GPU available")
+    j = TestClient(create_app(auto())).get("/health", headers=H).json()
+    assert j["gpu"] == {"enabled": False, "reason": "no GPU available"}
+    assert j["backend"] == "cpu"
 
 
 def test_small_n_stays_cpu_large_n_uses_probe(monkeypatch):
@@ -66,14 +149,6 @@ def test_device_cpu_never_probes(monkeypatch):
 def test_health_gpu_block_default():
     g = TestClient(create_app(Settings(api_key="k"))).get("/health", headers=H).json()["gpu"]
     assert g == {"enabled": False, "reason": "EMEANS_DEVICE=cpu"}
-
-
-def test_health_reports_probe_failure_class_only(monkeypatch):
-    monkeypatch.setitem(sys.modules, "torch", fake_torch(FakeHipError("secret detail /dev/kfd")))
-    r = TestClient(create_app(auto())).get("/health", headers=H)
-    assert r.json()["gpu"] == {"enabled": False, "reason": "probe failed: FakeHipError"}
-    assert "secret detail" not in r.text
-    assert r.json()["backend"] == "cpu"
 
 
 def test_cpu_path_never_imports_torch():
@@ -113,33 +188,6 @@ def test_gpu_min_n_default_and_validation():
     assert "EMEANS_GPU_MIN_N" in str(e.value) and "EMEANS_MAX_VECTORS" in str(e.value)
     Settings(api_key="k", device="auto", max_vectors=1000, gpu_min_n=1000)
     Settings(api_key="k", max_vectors=10)
-
-
-def _fake_torch_hip(hip):
-    class Cuda:
-        @staticmethod
-        def is_available():
-            return True
-
-    class Version:
-        pass
-
-    Version.hip = hip
-
-    class T:
-        cuda = Cuda
-        version = Version
-
-    return T
-
-
-@pytest.mark.parametrize(("hip", "want"), [("7.0", "rocm"), (None, "cuda")])
-def test_probe_names_rocm_or_cuda(monkeypatch, hip, want):
-    import types
-
-    monkeypatch.setitem(sys.modules, "torch", _fake_torch_hip(hip))
-    monkeypatch.setitem(sys.modules, "emeans_rocm", types.ModuleType("emeans_rocm"))
-    assert engine.probe_gpu_detail() == (want, "GPU available")
 
 
 def test_health_reports_rocm_independent_of_n(monkeypatch):
