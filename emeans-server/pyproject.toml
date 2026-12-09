@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-rocm = ["emeans-rocm>=0.2.11"]
+rocm = ["emeans-core[rocm]>=0.2.5,<0.3"]
 
 [dependency-groups]
 dev = ["pytest>=9", "ruff>=0.17", "httpx>=0.28.1"]

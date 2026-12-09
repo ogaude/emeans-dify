@@ -73,17 +73,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/02/6041d8bd1f413ce31d81cb7ca12c17326d2df5d6ea073335e5bd1f59d106/emeans_core-0.2.5-py3-none-any.whl", hash = "sha256:01a8ec771d98acc0adac8b41222a4c1e81be6f6c1b612b2f0b536a00cd25f36b", size = 106175, upload-time = "2026-12-09T14:43:18.26Z" },
 ]
 
+[package.optional-dependencies]
+rocm = [
+    { name = "emeans-rocm" },
+]
+
 [[package]]
 name = "emeans-rocm"
-version = "0.2.11"
+version = "0.2.16"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "faiss-cpu" },
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/97/b9/97e7c30c98efba04769c29961eccf102031e89c8885f79f81d4681fd0ff5/emeans_rocm-0.2.11.tar.gz", hash = "sha256:42cbbc4e75adb65213d434f4e9c08d1e25d4bc0de501ede8e40153a8a6451408", size = 233500, upload-time = "2026-12-01T11:06:50.549Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/c1/c8f43ed60ba506d89321729d6852db7b291bcefb940d4949685e07ba0ae6/emeans_rocm-0.2.16.tar.gz", hash = "sha256:6474e090a1385c9bd3ed60b326ed270bba44ec681540db5685cc9498c0999a6d", size = 283023, upload-time = "2026-12-09T09:38:34.933Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/70/7c3be1bca7e3c02a1c1009006d7d893ab5e33e12f15ca29ef3cdea9a5cae/emeans_rocm-0.2.11-py3-none-any.whl", hash = "sha256:8242e9fca50aff3f00e950869d2340ce360a4be1c60e8649effb86e21d8490fc", size = 235243, upload-time = "2026-12-01T11:06:48.897Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/c4/0fe8c8785e6bd96fc67e68e59c24a5a1a73d7d5fff97a210f1a8a21a3f3b/emeans_rocm-0.2.16-py3-none-any.whl", hash = "sha256:51106825d904dd51774f42967e8833625e6fe15fc55fdf4e87959fea81fb1e53", size = 293532, upload-time = "2026-12-09T09:38:33.606Z" },
 ]
 
 [[package]]
@@ -102,7 +107,7 @@ dependencies = [
 
 [package.optional-dependencies]
 rocm = [
-    { name = "emeans-rocm" },
+    { name = "emeans-core", extra = ["rocm"] },
 ]
 
 [package.dev-dependencies]
@@ -115,7 +120,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "emeans-core", specifier = ">=0.2.5,<0.3" },
-    { name = "emeans-rocm", marker = "extra == 'rocm'", specifier = ">=0.2.11" },
+    { name = "emeans-core", extras = ["rocm"], marker = "extra == 'rocm'", specifier = ">=0.2.5,<0.3" },
     { name = "faiss-cpu", specifier = ">=1.16.0" },
     { name = "fastapi", specifier = ">=0.165,<0.200" },
     { name = "numpy", specifier = ">=2.5.5" },
