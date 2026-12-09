@@ -2,13 +2,14 @@ import base64
 import logging
 import time
 
+import emeans_core
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from emeans_server.core.cluster import DEFAULT_UNUSED_THRESHOLD, cluster, resolve_k
 from emeans_server.core.engine import engine_versions, mark_gpu_failed, select_backend
-from emeans_server.core.gpu import GpuMemoryBudgetExceeded, cluster_gpu, is_gpu_oom
+from emeans_server.core.gpu import cluster_gpu, is_gpu_oom
 from emeans_server.errors import ApiError
 from emeans_server.wire import VectorsIn, decode_vectors
 
@@ -54,7 +55,8 @@ async def cluster_route(body: ClusterIn, request: Request) -> dict:
                     unused_threshold=body.unused_threshold,
                     vram_fraction=s.gpu_vram_fraction,
                 )
-            except GpuMemoryBudgetExceeded:
+            except emeans_core.GpuMemoryError:
+                # Refused up front by the memory estimate: no cooldown, the GPU stays in use.
                 backend, fallback = "cpu", "gpu_vram"
             except Exception as exc:  # noqa: BLE001  any GPU failure falls back to CPU
                 if is_gpu_oom(exc):
@@ -85,7 +87,7 @@ async def cluster_route(body: ClusterIn, request: Request) -> dict:
     )
     ev = engine_versions(s)
     if backend != "cpu":
-        engine_name = "emeans_rocm.QuantizedEmeans"
+        engine_name = res.engine
     else:
         engine_name = "faiss.contrib.e_means.NumpyEmeans" if res.trained else "none"
     meta = {
@@ -109,7 +111,7 @@ async def cluster_route(body: ClusterIn, request: Request) -> dict:
         },
     }
     if backend != "cpu":
-        meta["quantizer"] = "bf16_centered"
+        meta["quantizer"] = res.quantizer
         # Tie GPU results to the GPU stack that produced them.
         meta["versions"]["torch"] = ev["torch"]
         meta["versions"]["emeans_rocm"] = ev["emeans_rocm"]

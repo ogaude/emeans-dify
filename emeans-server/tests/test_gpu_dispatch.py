@@ -1,5 +1,6 @@
 import logging
 
+import emeans_core
 import pytest
 from conftest import b64
 from fastapi.testclient import TestClient
@@ -119,6 +120,8 @@ def assert_cpu_answer(body, x, k):
 
 
 def fake_cluster(monkeypatch, behavior=None):
+    import dataclasses
+
     from emeans_server.core.cluster import cluster
 
     calls = []
@@ -128,7 +131,10 @@ def fake_cluster(monkeypatch, behavior=None):
         if behavior is not None:
             raise behavior
         kw = {key: v for key, v in kw.items() if key != "vram_fraction"}
-        return cluster(x, k, **kw)
+        res = cluster(x, k, **kw)
+        return dataclasses.replace(
+            res, quantizer="bf16_centered", engine="emeans_rocm.QuantizedEmeans"
+        )
 
     monkeypatch.setattr("emeans_server.api.cluster.cluster_gpu", fake)
     return calls
@@ -190,7 +196,9 @@ class OutOfMemoryError(RuntimeError):
     """Stands in for torch.OutOfMemoryError (matched by class name)."""
 
 
-@pytest.mark.parametrize("exc", [GpuMemoryBudgetExceeded("x"), OutOfMemoryError("HIP oom")])
+@pytest.mark.parametrize(
+    "exc", [emeans_core.GpuMemoryError("x", 2, 1), OutOfMemoryError("HIP oom")]
+)
 def test_cluster_vram_pressure_falls_back_without_cooldown(clustered, rocm, monkeypatch, exc):
     calls = fake_cluster(monkeypatch, exc)
     x = clustered(60, 8, 5)
@@ -213,15 +221,6 @@ def test_dedup_oom_falls_back_without_cooldown(clustered, rocm, monkeypatch):
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
     post_dedup(c, x, method="exact")
     assert len(calls) == 2
-
-
-def test_cluster_vram_estimate_grows_with_inputs():
-    from emeans_server.core.gpu import cluster_vram_bytes
-
-    base = cluster_vram_bytes(100_000, 768, 2000)
-    assert base >= 6 * 100_000 * 768
-    assert cluster_vram_bytes(200_000, 768, 2000) > base
-    assert cluster_vram_bytes(100_000, 768, 4000) > base
 
 
 @pytest.mark.parametrize(
@@ -302,9 +301,29 @@ def test_gpu_buffers_released_before_empty_cache(monkeypatch, which, fails):
             raise RuntimeError("boom")
         return view and ([0], {})
 
+    def fit(x, k, **_kw):
+        # emeans_core.fit holding a device buffer in its own frame, like impl above.
+        buf = _Buffer()
+        view = buf
+        alive.append(weakref.ref(buf))
+        if fails:
+            raise RuntimeError("boom")
+        assert view is buf
+        return emeans_core.FitOutput(
+            centroids=np.zeros((k, x.shape[1]), np.float32),
+            labels=np.zeros(len(x), np.int64),
+            backend="gpu",
+            precision="bf16-centered",
+            info={"train_ns": 0, "assign_ns": 0, "emeans_rocm_version": "0.2.16"},
+            scores=np.zeros(len(x), np.float32),
+        )
+
     torch, seen = _fake_torch(alive)
     monkeypatch.setitem(sys.modules, "torch", torch)
-    monkeypatch.setattr(gpu, f"_{'dedup_exact' if which == 'dedup' else 'cluster'}_gpu_impl", impl)
+    if which == "dedup":
+        monkeypatch.setattr(gpu, "_dedup_exact_gpu_impl", impl)
+    else:
+        monkeypatch.setattr(emeans_core, "fit", fit)
     x = np.zeros((8, 4), np.float32)
     run = (
         (lambda: gpu.dedup_exact_gpu(x, 0.9))
@@ -318,3 +337,170 @@ def test_gpu_buffers_released_before_empty_cache(monkeypatch, which, fails):
     else:
         run()
     assert seen == [0]
+
+
+# ---------- GPU clustering through emeans-core (fakes at the core boundary) ----------
+
+
+def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_version="0.2.16"):
+    """Replace emeans_core.fit for GPU calls only; CPU calls (the fallback) reach the real one.
+
+    A GPU call returns a real FitOutput built from the CPU fit with the same arguments, or raises
+    `behavior`. cluster_gpu imports torch, so a torch stand-in goes into sys.modules.
+    """
+    import sys
+
+    import emeans_core
+
+    real = emeans_core.fit
+    calls = []
+    torch, _seen = _fake_torch([])
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    def fake(x, k, **kw):
+        if kw.get("device") != "gpu":
+            return real(x, k, **kw)
+        calls.append((x.shape[0], k, kw))
+        if behavior is not None:
+            raise behavior
+        out = real(
+            x,
+            k,
+            spherical=True,
+            device="cpu",
+            init="sample",
+            nepochs=kw["nepochs"],
+            seed=kw["seed"],
+            unused_threshold=kw["unused_threshold"],
+        )
+        info = {**out.info, "emeans_rocm_version": rocm_version, "rung": "rocm-triton"}
+        return emeans_core.FitOutput(
+            centroids=out.centroids,
+            labels=out.labels,
+            backend="gpu",
+            precision=precision,
+            info=info,
+            scores=out.scores,
+        )
+
+    monkeypatch.setattr(emeans_core, "fit", fake)
+    return calls
+
+
+def test_cluster_gpu_calls_core_with_planned_arguments(clustered, rocm, monkeypatch):
+    import numpy as np
+
+    from emeans_server.core.cluster import cluster
+
+    calls = fake_core_fit(monkeypatch)
+    x = clustered(60, 8, 5)
+    c = client(gpu_vram_fraction=0.3)
+    b = post_cluster(c, x, k=5, seed=7, nepochs=3, unused_threshold=0.2).json()
+    assert calls == [
+        (
+            60,
+            5,
+            {
+                "spherical": True,
+                "device": "gpu",
+                "init": "sample",
+                "precision": "bf16-centered",
+                "nepochs": 3,
+                "seed": 7,
+                "unused_threshold": 0.2,
+                "cpu_fallback": False,
+                "gpu_memory_strict": True,
+                "gpu_memory_fraction": 0.3,
+            },
+        )
+    ]
+    m = b["meta"]
+    assert m["backend"] == "rocm" and "fallback_reason" not in m
+    assert m["engine"] == "emeans_rocm.QuantizedEmeans" and m["quantizer"] == "bf16_centered"
+    want = cluster(x, 5, seed=7, nepochs=3, unused_threshold=0.2)
+    assert np.array_equal(np.asarray(b["labels"], dtype=np.int64), want.labels)
+    assert b["sizes"] == want.sizes.tolist()
+    # Every other field keeps its name: the same keys as the CPU response, plus the GPU ones.
+    cpu = post_cluster(client(gpu_min_n=1000), x, k=5, seed=7, nepochs=3, unused_threshold=0.2)
+    cpu = cpu.json()
+    assert b.keys() == cpu.keys()
+    assert m.keys() - cpu["meta"].keys() == {"quantizer"}
+    assert m["versions"].keys() - cpu["meta"]["versions"].keys() == {"torch", "emeans_rocm"}
+    for key in ("trained", "spherical", "seed", "nepochs", "unused_threshold"):
+        assert m[key] == cpu["meta"][key]
+    assert b["k"] == cpu["k"] and b["centroids"]["shape"] == cpu["centroids"]["shape"]
+
+
+@pytest.mark.parametrize("which", ["GpuMemoryError", "OutOfMemoryError"])
+def test_cluster_core_vram_pressure_falls_back_without_cooldown(
+    clustered, rocm, monkeypatch, which
+):
+    import emeans_core
+
+    exc = emeans_core.GpuMemoryError("x", 2, 1) if which == "GpuMemoryError" else OutOfMemoryError()
+    calls = fake_core_fit(monkeypatch, exc)
+    x = clustered(60, 8, 5)
+    c = client()
+    b = post_cluster(c, x, k=5).json()
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans" and "quantizer" not in m
+    assert_cpu_answer(b, x, 5)
+    post_cluster(c, x, k=5)
+    assert len(calls) == 2  # no cooldown: the GPU is tried again
+
+
+def test_cluster_core_error_falls_back_with_cooldown(clustered, rocm, monkeypatch, caplog):
+    calls = fake_core_fit(monkeypatch, RuntimeError("secret /dev/kfd detail"))
+    x = clustered(60, 8, 5)
+    c = client()
+    with caplog.at_level(logging.WARNING, logger="emeans_server"):
+        b = post_cluster(c, x, k=5).json()
+    m = b["meta"]
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_error"
+    assert_cpu_answer(b, x, 5)
+    assert "RuntimeError" in caplog.text and "secret" not in caplog.text
+    b2 = post_cluster(c, x, k=5).json()
+    assert b2["meta"]["backend"] == "cpu" and "fallback_reason" not in b2["meta"]
+    assert_cpu_answer(b2, x, 5)
+    assert len(calls) == 1  # cooldown: the second request does not try the GPU
+
+
+def test_cluster_core_fp32_rung_reports_stock_engine(clustered, rocm, monkeypatch):
+    fake_core_fit(monkeypatch, precision="fp32", rocm_version=None)
+    m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
+    assert m["backend"] == "rocm"
+    assert m["quantizer"] == "fp32"
+    assert m["engine"] == "faiss.contrib.e_means.QuantizedEmeans"
+
+
+def test_cluster_k_equals_n_never_calls_core_gpu(clustered, rocm, monkeypatch):
+    import numpy as np
+
+    from emeans_server.core.gpu import cluster_gpu
+
+    calls = fake_core_fit(monkeypatch)
+    x = clustered(60, 8, 5)
+    for body in ({"k": 60}, {"k": 500}, {"target_cluster_size": 1}):
+        m = post_cluster(client(), x, **body).json()["meta"]
+        assert m["backend"] == "cpu" and m["trained"] is False
+    with pytest.raises(ValueError, match="k < n"):
+        cluster_gpu(np.zeros((5, 4), np.float32), 5)
+    assert calls == []
+
+
+def test_gpu_module_imports_no_gpu_stack():
+    import subprocess
+    import sys
+    import textwrap
+
+    code = textwrap.dedent(
+        """
+        import sys
+        import emeans_server.core.gpu
+        import emeans_server.api.cluster
+        bad = [m for m in ("torch", "emeans_rocm") if m in sys.modules]
+        assert not bad, bad
+        """
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

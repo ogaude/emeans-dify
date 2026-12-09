@@ -4,6 +4,7 @@ Local only. Run with: python -m pytest -o addopts="" -m gpu tests/test_gpu_live.
 Check `scripts/gpu_idle_check.sh` first.
 """
 
+import emeans_core
 import numpy as np
 import pytest
 from conftest import b64
@@ -30,8 +31,10 @@ D = 384
 @pytest.fixture(autouse=True)
 def _fresh_probe():
     engine.reset_probe_cache()
+    emeans_core.reset_backend_cache()
     yield
     engine.reset_probe_cache()
+    emeans_core.reset_backend_cache()
 
 
 def margin_safe_threshold(x: np.ndarray, margin: float = 1e-5) -> float:
@@ -187,3 +190,74 @@ def test_gpu_reserved_memory_returns_after_call(clustered):
     assert torch.cuda.memory_reserved() == before
     cluster_gpu(x, 64)
     assert torch.cuda.memory_reserved() == before
+
+
+# ---------- /cluster fallbacks on a real GPU, and the VRAM they leave reserved ----------
+
+FALLBACK_N, FALLBACK_K = 20000, 400
+
+
+def _post_cluster(c, x):
+    r = c.post("/cluster", json={"vectors": b64(x), "k": FALLBACK_K}, headers=AUTH)
+    assert r.status_code == 200, r.text
+    return r.json()["meta"]
+
+
+def _warm_reserved(x) -> int:
+    """One GPU request first (matmul workspace, probe), then the reserved VRAM to return to."""
+    assert _post_cluster(_client(), x)["backend"] == "rocm"
+    return torch.cuda.memory_reserved()
+
+
+def _failing_gpu_fit(monkeypatch, make_exc):
+    """Wrap emeans_core.fit: GPU calls allocate 256 MiB, then raise; CPU calls run as usual."""
+    real = emeans_core.fit
+    calls = []
+
+    def fit(x, k, **kw):
+        if kw.get("device") != "gpu":
+            return real(x, k, **kw)
+        calls.append(k)
+        held = torch.empty(256 << 20, dtype=torch.uint8, device="cuda")
+        assert held.numel() == 256 << 20
+        raise make_exc()
+
+    monkeypatch.setattr(emeans_core, "fit", fit)
+    return calls
+
+
+def test_cluster_memory_estimate_falls_back_live(clustered):
+    x = clustered(FALLBACK_N, D, FALLBACK_K, seed=12, noise=0.3)
+    before = _warm_reserved(x)
+    m = _post_cluster(_client(gpu_vram_fraction=1e-4), x)
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert torch.cuda.memory_reserved() == before
+    # No cooldown: a client at the default fraction still runs on the GPU.
+    m = _post_cluster(_client(), x)
+    assert m["backend"] == "rocm" and "fallback_reason" not in m
+
+
+def test_cluster_oom_falls_back_live(clustered, monkeypatch):
+    x = clustered(FALLBACK_N, D, FALLBACK_K, seed=12, noise=0.3)
+    before = _warm_reserved(x)
+    calls = _failing_gpu_fit(monkeypatch, lambda: torch.OutOfMemoryError("test oom"))
+    c = _client()
+    m = _post_cluster(c, x)
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
+    assert torch.cuda.memory_reserved() == before
+    _post_cluster(c, x)
+    assert len(calls) == 2  # no cooldown: the GPU is tried again
+    assert torch.cuda.memory_reserved() == before
+
+
+def test_cluster_gpu_error_cools_down_live(clustered, monkeypatch):
+    x = clustered(FALLBACK_N, D, FALLBACK_K, seed=12, noise=0.3)
+    before = _warm_reserved(x)
+    calls = _failing_gpu_fit(monkeypatch, lambda: RuntimeError("test failure"))
+    c = _client()
+    m = _post_cluster(c, x)
+    assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_error"
+    assert torch.cuda.memory_reserved() == before
+    m = _post_cluster(c, x)
+    assert m["backend"] == "cpu" and "fallback_reason" not in m
+    assert len(calls) == 1  # cooldown: the second request runs on the CPU

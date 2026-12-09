@@ -20,6 +20,9 @@ class ClusterResult:
     train_ms: float = 0.0
     assign_ms: float = 0.0
     trained: bool = True  # False when k == n (one row per cluster, no e-means training)
+    # Set by the GPU path only: the quantizer and engine that ran (the CPU meta does not use them).
+    quantizer: str | None = None
+    engine: str | None = None
 
 
 def resolve_k(n: int, k: int | None, target_cluster_size: int | None) -> int:

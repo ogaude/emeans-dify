@@ -1,15 +1,19 @@
-"""GPU implementations of exact dedup and clustering.
+"""GPU exact dedup, and GPU clustering through emeans-core.
 
-torch is imported inside the functions only, so the CPU path never loads it.
+torch is imported inside the functions only, so the CPU path never loads it. Clustering runs in
+emeans-core (which drives emeans-rocm); this module only maps its result and releases the VRAM.
 """
 
-import time
+import logging
 import traceback
 
+import emeans_core
 import numpy as np
 
 from emeans_server.core.cluster import DEFAULT_UNUSED_THRESHOLD, ClusterResult
 from emeans_server.core.dedup import TOL, _clip
+
+log = logging.getLogger("emeans_server")
 
 
 class GpuMemoryBudgetExceeded(RuntimeError):
@@ -19,20 +23,6 @@ class GpuMemoryBudgetExceeded(RuntimeError):
 def is_gpu_oom(exc: BaseException) -> bool:
     """True for torch's out-of-memory error, checked by class name so torch is not imported."""
     return any(c.__name__ == "OutOfMemoryError" for c in type(exc).__mro__)
-
-
-ASSIGN_STEP = 4096
-
-
-def cluster_vram_bytes(n: int, d: int, k: int) -> int:
-    """Planned VRAM for cluster_gpu: an estimate, not an exact accounting of emeans-rocm.
-
-    FP32 rows (4nd) and their BF16 quantized copy (2nd); FP32 and BF16 centroids plus the
-    update accumulators (12kd); one FP32 score block of ASSIGN_STEP x k for training and one
-    for the final assignment; the FP32 similarities and int64 labels (12n).
-    """
-    step = max(1, min(n, ASSIGN_STEP))
-    return 6 * n * d + 12 * k * d + 2 * 4 * step * k + 12 * n
 
 
 # Device-side workspace the buffer list below does not see: the BLAS handle and its matmul
@@ -166,76 +156,59 @@ def cluster_gpu(
     nepochs: int = 5,
     unused_threshold: float = DEFAULT_UNUSED_THRESHOLD,
     vram_fraction: float = 0.5,
-    device: str = "cuda",
 ) -> ClusterResult:
-    """Spherical e-means on the GPU with the centered BF16 cast, FP32 final assignment.
+    """Spherical e-means on the GPU through emeans-core, centered BF16 cast, FP32 labels.
 
-    The plain BF16 default loses recall on unit vectors in a tight cone, so the cast is
-    centered on the data mean. Labels and similarities come from an FP32 assignment against
-    the final centroids, so the output matches the CPU path regardless of the quantizer.
-    Like dedup_exact_gpu, it refuses up front (GpuMemoryBudgetExceeded) when the planned
-    buffers exceed `vram_fraction` of the free VRAM.
+    The plain BF16 cast loses recall on unit vectors in a tight cone, so the cast is centered
+    on the data mean.
+    emeans-core refuses up front with GpuMemoryError when its memory estimate exceeds
+    `vram_fraction` of the free VRAM, and never falls back to the CPU itself: the caller
+    decides. Labels and similarities come from an FP32 assignment to the final centroids.
     """
-    n, d = x.shape
+    n = x.shape[0]
     if k >= n:
         raise ValueError("cluster_gpu needs k < n")
     import torch
 
-    free = torch.cuda.mem_get_info()[0]
-    if cluster_vram_bytes(n, d, k) > vram_fraction * free:
-        raise GpuMemoryBudgetExceeded("planned GPU buffers exceed the VRAM budget")
-
     return _run_then_release(
-        torch, _cluster_gpu_impl, x, k, seed, nepochs, unused_threshold, device
+        torch, _fit_on_core, x, k, seed, nepochs, unused_threshold, vram_fraction
     )
 
 
-def _cluster_gpu_impl(x, k, seed, nepochs, unused_threshold, device):
-    import torch
-    from emeans_rocm import QuantizedEmeans
-    from emeans_rocm.quantizer import CastQuantizer
+STOCK_GPU_ENGINE = "faiss.contrib.e_means.QuantizedEmeans"
+ROCM_GPU_ENGINE = "emeans_rocm.QuantizedEmeans"
 
-    n, d = x.shape
-    xg = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).to(device)
-    q = CastQuantizer(d, torch.bfloat16, center=True)
-    q.train(xg[:100_000])
-    q.to(xg.device)
-    em = QuantizedEmeans(
-        d,
+
+def _fit_on_core(x, k, seed, nepochs, unused_threshold, vram_fraction):
+    out = emeans_core.fit(
+        x,
         k,
+        spherical=True,
+        device="gpu",
+        init="sample",
+        precision="bf16-centered",
         nepochs=nepochs,
         seed=seed,
-        spherical=True,
         unused_threshold=unused_threshold,
-        quantizer=q,
+        cpu_fallback=False,
+        gpu_memory_strict=True,
+        gpu_memory_fraction=vram_fraction,
     )
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-    em.train(xg)
-    torch.cuda.synchronize()
-    t1 = time.perf_counter()
-    # Read the trained centroids from the model, as benchmarks/engines.py does, rather than
-    # depending on the shape of train()'s return value.
-    cent = torch.as_tensor(em.centroids)
-    cent = cent.to(device=xg.device, dtype=torch.float32).contiguous()
-    sims = torch.empty(n, dtype=torch.float32, device=xg.device)
-    lab = torch.empty(n, dtype=torch.long, device=xg.device)
-    step = max(1, min(n, ASSIGN_STEP))
-    for b0 in range(0, n, step):
-        s = xg[b0 : b0 + step] @ cent.T
-        m, a = s.max(dim=1)
-        sims[b0 : b0 + step] = m
-        lab[b0 : b0 + step] = a
-    torch.cuda.synchronize()
-    t2 = time.perf_counter()
-    labels = lab.cpu().numpy().astype(np.int64)
+    log.info("gpu cluster rung=%s precision=%s", out.info.get("rung"), out.precision)
+    labels = np.asarray(out.labels, dtype=np.int64)
     return ClusterResult(
         labels=labels,
-        centroids=np.ascontiguousarray(cent.cpu().numpy(), dtype=np.float32),
-        similarities=sims.cpu().numpy().astype(np.float32),
+        centroids=np.ascontiguousarray(out.centroids, dtype=np.float32),
+        similarities=np.asarray(out.scores, dtype=np.float32),
         sizes=np.bincount(labels, minlength=k).astype(np.int64),
         k=k,
-        train_ms=(t1 - t0) * 1000,
-        assign_ms=(t2 - t1) * 1000,
+        train_ms=out.info["train_ns"] / 1e6,
+        assign_ms=out.info["assign_ns"] / 1e6,
         trained=True,
+        quantizer="bf16_centered" if out.precision == "bf16-centered" else out.precision,
+        # emeans-core reports no class name: emeans-rocm's QuantizedEmeans ran when its version is
+        # set, else core's stock GPU e-means from faiss.contrib.e_means.
+        engine=(
+            ROCM_GPU_ENGINE if out.info.get("emeans_rocm_version") is not None else STOCK_GPU_ENGINE
+        ),
     )
