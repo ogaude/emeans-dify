@@ -130,8 +130,8 @@ find that exact pin on AMD's index while the other dependencies come from PyPI.
   cards only). `hipErrorNoBinaryForGPU` means the wheel extra does not match the card; check
   `rocminfo | grep gfx`.
 - **Shared card.** Run `rocm-smi --showuse --showmemuse --showpids` before heavy jobs: the sidecar
-  shares the GPU with anything else you run, and shows up as a KFD process after its first large
-  request.
+  shares the GPU with anything else you run, and shows up as a KFD process from its first `/health`
+  on.
 
 Same result as the CPU, precisely: identical kept and dropped sets on margin-safe data (no pair
 within 1e-5 of the threshold cut) and similarities within 1e-5; pairs within 1e-6 of the cut may

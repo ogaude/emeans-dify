@@ -140,8 +140,8 @@ PyPI.
   pour cartes non prises en charge uniquement). `hipErrorNoBinaryForGPU` signifie que l'extra de
   wheel ne correspond pas à la carte ; vérifiez `rocminfo | grep gfx`.
 - **Carte partagée.** Lancez `rocm-smi --showuse --showmemuse --showpids` avant les gros travaux :
-  le sidecar partage le GPU avec tout ce que vous exécutez, et apparaît comme processus KFD après
-  sa première grosse requête.
+  le sidecar partage le GPU avec tout ce que vous exécutez, et apparaît comme processus KFD dès
+  son premier `/health`.
 
 Même résultat que le CPU, précisément : mêmes ensembles conservés et supprimés sur des données à
 marge sûre (aucune paire à moins de 1e-5 du seuil) et similarités à 1e-5 près ; les paires à moins

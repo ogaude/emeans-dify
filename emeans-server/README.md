@@ -2,7 +2,7 @@
 
 HTTP sidecar for the e-means Dify plugins. It does the vector math (dedup, clustering and
 diversify) so the Dify plugin stays a thin HTTP client. The CPU image contains no torch;
-GPU support is an optional extra (`rocm`, `emeans-rocm>=0.2.11`).
+GPU support is an optional extra (`rocm` = `emeans-core[rocm]`, which brings `emeans-rocm>=0.2.12`).
 
 e-means (c) Meta, MIT. This project is MIT.
 
@@ -213,19 +213,22 @@ reached; raise `EMEANS_MAX_BODY_BYTES` (and any proxy limit in front of the side
 ### Backend selection
 
 `EMEANS_DEVICE=cpu` (default) never probes a GPU and never imports torch. With another value
-(`auto`), the probe runs once per process: it needs torch with a visible GPU (otherwise `gpu.reason` is
-`no GPU available`) and an importable `emeans_rocm`, and names the stack: `rocm` when torch is a
+(`auto`), the probe runs once per process and asks emeans-core (`backend_info`), without running a
+kernel: it needs torch with a visible GPU (otherwise `gpu.reason` is `no GPU available`) and a usable
+emeans-rocm version (otherwise `emeans-rocm not usable`), and names the stack: `rocm` when torch is a
 ROCm build, `cuda` otherwise. Any probe failure falls back to CPU and `/health` shows `gpu.reason` as
-`probe failed: <ExceptionClassName>`.
+`probe failed: <ExceptionClassName>`. With `EMEANS_DEVICE=auto` the first `/health` starts a GPU
+context.
 
 What runs on the GPU, when `EMEANS_DEVICE` is not `cpu`, a GPU is usable and `n >= EMEANS_GPU_MIN_N`
 (default `20000`; it must be at most `EMEANS_MAX_VECTORS` or startup fails):
 
 - exact `/dedup` (including `method: auto`, which always resolves to exact): FP32 matmuls with
   TF32 off and fixed preallocated buffers, same leader rule as the CPU path;
-- `/cluster` with `k < n`: `emeans_rocm.QuantizedEmeans` with the centered BF16 cast
-  (`meta.quantizer: "bf16_centered"`, `meta.engine: "emeans_rocm.QuantizedEmeans"`), labels and
-  similarities from an FP32 assignment. The `k >= n` shortcut (one row per cluster) runs first
+- `/cluster` with `k < n`: emeans-core's `fit` with `bf16-centered`, which uses
+  `emeans_rocm.QuantizedEmeans` with the centered BF16 cast (`meta.quantizer: "bf16_centered"`, or
+  the precision emeans-core fell back to; `meta.engine: "emeans_rocm.QuantizedEmeans"`), labels and
+  similarities from emeans-core's FP32 assignment. The `k >= n` shortcut (one row per cluster) runs first
   and never reaches the GPU.
 
 Hybrid dedup (blocking clustering and per-row loop) and `/diversify` always run on CPU. The GPU
@@ -237,10 +240,9 @@ during which requests run on CPU. When the planned buffers for exact dedup or `/
 (torch `OutOfMemoryError`, for example because another process holds VRAM), the request runs on
 CPU with `fallback_reason: "gpu_vram"` and no cooldown. The exact dedup plan counts its
 preallocated FP32 buffers plus 10 % and 96 MiB for the gather copy and the matmul workspace
-(2.36 GB planned against 2.14 GB measured at n = 200,000, d = 768). The `/cluster` plan is an
-estimate (rows in FP32 and BF16, centroids and accumulators, one score block for training and one for the
-final assignment, similarities and labels); the out-of-memory fallback covers
-the rest.
+(2.36 GB planned against 2.14 GB measured at n = 200,000, d = 768). The `/cluster` plan is
+emeans-core's memory estimate (training, centre fit, labelling) against `EMEANS_GPU_VRAM_FRACTION`
+of free VRAM; the out-of-memory fallback covers the rest.
 
 `/health` `backend` is the stack a large request would use right now (`rocm`, `cuda` or `cpu`),
 independent of n; it is `cpu` for `EMEANS_DEVICE=cpu`, an unusable GPU, or during a cooldown
@@ -252,7 +254,7 @@ ran. `meta.versions` lists `emeans_core` (also in `/health` `engines`); when `me
 
 The default image is CPU only. The `rocm` build target adds torch with the ROCm user space
 (`torch[device-gfx1200]==2.14.0+rocm10.1.0` from AMD's wheel index, never PyPI torch),
-`emeans-rocm`, and a C compiler for Triton's first-use launcher build. It is about 9 GB.
+`emeans-rocm` (through emeans-core's `rocm` extra), and a C compiler for Triton's first-use launcher build. It is about 9 GB.
 Build it locally; it is not published.
 
 ```bash
@@ -266,7 +268,7 @@ curl -s -H "Authorization: Bearer $EMEANS_API_KEY" http://127.0.0.1:18000/health
 `compose.rocm.yaml` passes only `/dev/kfd` and `/dev/dri` plus the two numeric groups (the
 container user is non-root, uid 10001). No `privileged`, no `seccomp=unconfined`. Run
 `rocm-smi --showuse --showmemuse --showpids` first: the sidecar shares the card with anything
-else you run, and while it is up (after the first large request) it appears as a KFD process.
+else you run, and while it is up (from its first `/health` on) it appears as a KFD process.
 
 On gfx1200 (RX 9060 XT) no `HSA_OVERRIDE_GFX_VERSION` is needed: the wheel extra
 `device-gfx1200` carries kernels for that card. Setting the override for a card the wheel does
