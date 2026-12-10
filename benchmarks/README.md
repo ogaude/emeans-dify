@@ -112,8 +112,17 @@ uv run --frozen python report.py \
 | `emeans_core_gpu_bf16c` | e-means (emeans-core, GPU, centered BF16) | 5 epochs | same `fit` arguments with `device="gpu", precision="bf16-centered", cpu_fallback=False` |
 | `emeans_core_gpu_fp32` | e-means (emeans-core, GPU, FP32) | 5 epochs | same with `precision="fp32"` |
 
-- The GPU engines allow no fallback: a fit that emeans-core ran on the CPU or in another precision
-  raises, and the cell is recorded as `error`, never as a GPU row.
+- The GPU engines allow no fallback: a fit that emeans-core ran on the CPU, in another precision,
+  or on an engine that emeans-core does not report as emeans-rocm (its `info["engine"]` must start
+  with `emeans-rocm`) raises `GpuFallbackRefused`, and the cell is recorded as `error`, never as a
+  GPU row. This is why a machine without emeans-rocm shows `error (GpuFallbackRefused)` in the GPU
+  rows.
+- The "Engine source" column of the tables is the e-means engine that emeans-core reports for each
+  run (`extras.engine` in the records), shortened, for example with the `NumpyEmeans` suffix
+  dropped. When the repeats of a cell ran on different engines, the distinct engines are joined
+  with ` / `. A `-` means that no engine was reported (Lloyd's engines and older records do not
+  report one) or that the cell did not run to completion (skipped, timeout, error), not an
+  unknown engine.
 - faiss `Kmeans` subsamples to `max_points_per_centroid * k` rows (default 256 per centroid),
   which would make it train on fewer rows than the other engines. `max_points_per_centroid` is
   raised so nothing is subsampled, and the resolved value is recorded in each record.
