@@ -473,18 +473,38 @@ def test_cluster_core_error_falls_back_with_cooldown(clustered, rocm, monkeypatc
     assert len(calls) == 1  # cooldown: the second request does not try the GPU
 
 
-def test_cluster_core_reports_core_engine_label_for_stock_fit(clustered, rocm, monkeypatch):
-    fake_core_fit(monkeypatch, precision="fp32", rocm_version=None)
+def test_core_stock_gpu_engine_label_format():
+    """The stock GPU engine label emeans-core reports, and core_engine_label (the string the fakes
+    use) must both match it, so a change of format in a new pinned core fails here."""
+    from emeans_core import _backend
+
+    label = _backend.gpu_engine_source("faiss")
+    assert label == f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
+    assert label == core_engine_label(None)
+
+
+@pytest.mark.parametrize("engine", [None, "faiss"])
+def test_core_gpu_engine_label_is_nonempty(engine):
+    """meta.engine copies emeans-core's GPU info["engine"], which is gpu_engine_source(...).
+    This fails if a pinned core makes it empty or non-string: the rocm source when emeans-rocm is
+    installed, the stock source otherwise (neither needs a GPU, the function imports nothing)."""
+    from emeans_core import _backend
+
+    label = _backend.gpu_engine_source(engine)
+    assert isinstance(label, str) and label.strip()
+
+
+@pytest.mark.parametrize(
+    ("rocm_version", "precision", "quantizer"),
+    [("0.2.16", "bf16-centered", "bf16_centered"), (None, "fp32", "fp32")],
+)
+def test_cluster_meta_engine_equals_core_info_engine(
+    clustered, rocm, monkeypatch, rocm_version, precision, quantizer
+):
+    fake_core_fit(monkeypatch, precision=precision, rocm_version=rocm_version)
     m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
     assert m["backend"] == "rocm"
-    assert m["quantizer"] == "fp32"
-    assert m["engine"] == f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
-
-
-@pytest.mark.parametrize("rocm_version", ["0.2.16", None])
-def test_cluster_meta_engine_equals_core_info_engine(clustered, rocm, monkeypatch, rocm_version):
-    fake_core_fit(monkeypatch, rocm_version=rocm_version)
-    m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
+    assert m["quantizer"] == quantizer
     assert m["engine"] == core_engine_label(rocm_version)
 
 
