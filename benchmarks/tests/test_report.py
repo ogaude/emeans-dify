@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 import report
 
 
@@ -234,12 +236,12 @@ def _gpu_dedup(versions):
 def test_recall_table():
     v11 = _recall("core_gpu_bf16_centered", peak_gpu_bytes=1_500_000_000)
     v10 = _recall("gpu_bf16_centered", recall=0.8)
-    text = report.render_sections([v11, v10])
+    text = report.render_sections([v11])
     assert (
         "| 21500 | 430 | e-means (emeans-core, GPU, centered BF16) | 0.921 | 1.000 | 0 | " in text
     )
     assert "| 1.50 |" in text
-    assert "| 21500 | 430 | e-means ROCm (centered BF16) | 0.800 |" in text
+    assert "| 21500 | 430 | e-means ROCm (centered BF16) | 0.800 |" in report.render_sections([v10])
     labels = set(report.RECALL_LABELS.values())
     assert len(labels) == len(report.RECALL_LABELS)
 
@@ -258,6 +260,54 @@ def test_recall_refuses_mixed_gpu_stacks(tmp_path, capsys):
     assert "mix stacks" in err and "emeans-rocm=0.2.16" in err and "emeans-rocm=0.2.17" in err
     assert "n=21500 core_gpu_bf16" in err and "n=21500 core_gpu_fp32" in err
     assert not out.exists()
+
+
+def _mixed_gpu_file(tmp_path):
+    a = _recall("core_gpu_bf16", versions=_stack("0.2.16"))
+    b = _recall("core_gpu_fp32", versions=_stack("0.2.17"))
+    return _write(tmp_path / "a.jsonl", [a, b, _rec("emeans_core_cpu", 500, "size50", 10, "ok",
+                  iterations=5, wall_s_median=0.1, inertia_per_point=0.4)])  # fmt: skip
+
+
+def test_mixed_recall_stacks_do_not_block_other_sections(tmp_path):
+    path = _mixed_gpu_file(tmp_path)
+    out = tmp_path / "out.md"
+    assert report.main(["--in", str(path), "--section", "latency", "--out", str(out)]) == 0
+    assert out.is_file()
+    readme = tmp_path / "README.md"
+    readme.write_text(f"a\n{report.START}\nold\n{report.END}\nb\n")
+    args = ["--in", str(path), "--section", "latency", "--readme", str(readme)]
+    assert report.main(args) == 0
+    assert "old" not in readme.read_text()
+    assert report.main(["--in", str(path), "--section", "recall", "--out", str(out)]) == 2
+
+
+def test_recall_refuses_mixed_cpu_baseline(tmp_path, capsys):
+    a = _recall("core_cpu", versions={"emeans-core": "0.2.5", "faiss-cpu": "1.16.0"})
+    b = _recall("core_cpu", n=43000, versions={"emeans-core": "0.2.5", "faiss-cpu": "1.17.0"})
+    path = _write(tmp_path / "a.jsonl", [a, b])
+    assert report.main(["--in", str(path), "--out", str(tmp_path / "o.md")]) == 2
+    err = capsys.readouterr().err
+    assert "CPU baseline" in err and "mix stacks" in err
+    assert "faiss-cpu=1.16.0" in err and "faiss-cpu=1.17.0" in err
+    assert "n=21500 core_cpu" in err and "n=43000 core_cpu" in err and "--stage cpu" in err
+
+
+def test_recall_refuses_cpu_baseline_from_another_emeans_core(tmp_path, capsys):
+    cpu = _recall("core_cpu", versions={"emeans-core": "0.2.4", "faiss-cpu": "1.16.0"})
+    gpu = _recall("core_gpu_bf16", versions=_stack("0.2.16"))
+    path = _write(tmp_path / "a.jsonl", [cpu, gpu])
+    assert report.main(["--in", str(path), "--out", str(tmp_path / "o.md")]) == 2
+    err = capsys.readouterr().err
+    assert "emeans-core=0.2.4" in err and "emeans-core=0.2.5" in err
+
+
+def test_mixed_stacks_is_a_value_error_raised_by_render_sections():
+    a = _recall("core_gpu_bf16", versions=_stack("0.2.16"))
+    b = _recall("core_gpu_fp32", versions=_stack("0.2.17"))
+    with pytest.raises(report.MixedStacks):
+        report.render_sections([a, b])
+    assert issubclass(report.MixedStacks, ValueError)
 
 
 def test_recall_cpu_rows_do_not_trigger_the_stack_check():

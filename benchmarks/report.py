@@ -393,18 +393,65 @@ def _latest(recs: list[dict], key) -> list[dict]:
     return list(latest.values())
 
 
-def recall_stack_problem(recs: list[dict]) -> str | None:
-    """A message when the GPU recall rows come from more than one stack, else None."""
-    groups: dict[tuple, list[str]] = {}
-    for r in recs:
-        if "gpu" in r["variant"]:
-            groups.setdefault(machine.stack_of(r), []).append(f"n={r['n']} {r['variant']}")
-    if len(groups) < 2:
-        return None
+class MixedStacks(ValueError):
+    """The recall rows of one table come from different stacks."""
+
+
+def _rows(recs: list[dict]) -> str:
+    return ", ".join(f"n={r['n']} {r['variant']}" for r in recs)
+
+
+def _redo(recs: list[dict], stage: str) -> str:
+    bases = ",".join(str(b) for b in sorted({r.get("base_rows", r["n"]) for r in recs}))
     return (
-        "the GPU recall rows mix stacks, one table would compare different software or devices: "
-        f"{machine.describe_stacks(groups)}"
+        f"re-run gpu_recall.py --stage {stage} once for --bases {bases} and score into a fresh "
+        "--out, instead of combining records from different runs"
     )
+
+
+def recall_stack_problem(recs: list[dict]) -> str | None:
+    """A message when the recall rows of one table come from different stacks, else None: the
+    GPU rows from more than one stack; the CPU baseline rows (core_cpu, cpu_numpy) from more than
+    one (emeans-core, faiss-cpu); the CPU baseline's emeans-core not the GPU rows'."""
+    gpu = [r for r in recs if "gpu" in r["variant"]]
+    cpu = [r for r in recs if "gpu" not in r["variant"]]
+    groups: dict[tuple, list[str]] = {}
+    for r in gpu:
+        groups.setdefault(machine.stack_of(r), []).append(f"n={r['n']} {r['variant']}")
+    if len(groups) > 1:
+        return (
+            "the GPU recall rows mix stacks, one table would compare different software or "
+            f"devices: {machine.describe_stacks(groups)}; {_redo(gpu, 'block-gpu')}"
+        )
+    base: dict[tuple, list[dict]] = {}
+    for r in cpu:
+        vers = r.get("versions") or {}
+        base.setdefault((vers.get("emeans-core"), vers.get("faiss-cpu")), []).append(r)
+    if len(base) > 1:
+        named = "; ".join(
+            f"emeans-core={core} faiss-cpu={faiss} ({_rows(rows)})"
+            for (core, faiss), rows in base.items()
+        )
+        return (
+            "the CPU baseline recall rows mix stacks, one table would compare different "
+            f"software: {named}; {_redo(cpu, 'cpu')}"
+        )
+    if cpu and gpu:
+        cores: dict = {}
+        for r in cpu:
+            cores.setdefault((r.get("versions") or {}).get("emeans-core"), []).append(r)
+        gcores: dict = {}
+        for r in gpu:
+            gcores.setdefault((r.get("versions") or {}).get("emeans-core"), []).append(r)
+        if set(cores) != set(gcores):
+            return (
+                "the CPU baseline and the GPU recall rows mix stacks: CPU "
+                + ", ".join(f"emeans-core={k} ({_rows(v)})" for k, v in cores.items())
+                + "; GPU "
+                + ", ".join(f"emeans-core={k} ({_rows(v)})" for k, v in gcores.items())
+                + f"; {_redo(cpu + gpu, 'cpu')} and --stage block-gpu"
+            )
+    return None
 
 
 def render_sections(recs: list[dict], section: str | None = None) -> str:
@@ -412,9 +459,9 @@ def render_sections(recs: list[dict], section: str | None = None) -> str:
     dedup = _latest([r for r in recs if _is_dedup(r)], lambda r: (r["d"], r["n"]))
     dedup_cpu = _latest([r for r in recs if _is_dedup_cpu(r)], lambda r: (r["d"], r["n"]))
     recall = _latest([r for r in recs if _is_recall(r)], lambda r: (r["n"], r["variant"]))
-    problem = recall_stack_problem(recall)
+    problem = recall_stack_problem(recall) if section in (None, "recall") else None
     if problem:
-        raise ValueError(problem)
+        raise MixedStacks(problem)
     rerank = [r for r in recs if _is_rerank(r)]
     pipeline = [r for r in recs if _is_pipeline(r)]
     recs = _latest_per_key(recs)
@@ -605,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
         body = render_sections(recs, args.section) if args.readme else None
-    except ValueError as exc:
+    except MixedStacks as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.out:
