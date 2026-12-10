@@ -5,12 +5,12 @@ The work is split in two processes so the GPU process holds the GPU only for GPU
 - `--side cpu` (a CPU-only interpreter, e.g. emeans-server/.venv; no GPU go needed): for each
   (n, d) it builds the data, saves it to `<cache>/data-<n>-<d>.npy` (its sha256 goes into the
   record), times the sidecar's CPU `dedup_exact`, saves the decisions to
-  `<cache>/decisions-<n>-<d>.npz` (`kept`, `dropped`, `rep`, `sim`) and, from `--hybrid-min-n`
+  `<cache>/decisions-<n>-<d>.npz` (`kept`, `dropped`, `rep`, `sim`; sha256 in the record) and, from `--hybrid-min-n`
   rows on, times the sidecar's `cluster` plus `dedup_hybrid` (recall against exact). One
   `kind: "dedup_cpu"` record per (n, d).
 - `--side gpu --cpu-ref FILE` (a ROCm interpreter; the GPU must be idle, run
-  scripts/gpu_idle_check.sh first): checks every requested (n, d) has a CPU record, a data file
-  whose sha256 matches and a decision file before torch is imported, then times
+  scripts/gpu_idle_check.sh first): checks every requested (n, d) has a CPU record, and a data
+  file and a decision file whose sha256 match that record, before torch is imported, then times
   `dedup_exact_gpu_report` on the cached data and compares it with the cached CPU decisions.
   If a duplicate check reports that it ran on the CPU (emeans-core redoes a failed GPU check on
   the CPU), it stops with exit 3 and writes no record for that cell.
@@ -153,7 +153,8 @@ def run_cpu(args) -> int:
         if n < 200_000:
             dedup_exact(x[: min(n, 500)], THRESHOLD)
         cpu_s, (kept, dropped) = _median_time(lambda x=x: dedup_exact(x, THRESHOLD), reps)
-        _save_decisions(decisions_path(cache, n, d), kept, dropped)
+        cpath = decisions_path(cache, n, d)
+        _save_decisions(cpath, kept, dropped)
         hybrid = None
         if n >= args.hybrid_min_n:
             k = -(-n // CLUSTER_SIZE)
@@ -186,6 +187,7 @@ def run_cpu(args) -> int:
             "threshold": THRESHOLD,
             "data": {"seed": SEED, "dup_fraction": 0.1, "dup_cosine": 0.97},
             "data_sha256": sha256_file(dpath),
+            "decisions_sha256": sha256_file(cpath),
             "cpu_exact_s": cpu_s,
             "repeats": reps,
             "cpu_drops": len(dropped),
@@ -228,6 +230,11 @@ def check_gpu_inputs(args) -> tuple[dict, list[str]]:
             problems.append(f"n={n} d={d}: {dpath} sha256 differs from the CPU record")
         if not cpath.is_file():
             problems.append(f"n={n} d={d}: {cpath} missing")
+        elif sha256_file(cpath) != r.get("decisions_sha256"):
+            # Also refuses a CPU record written before decisions_sha256 existed.
+            problems.append(f"n={n} d={d}: {cpath} sha256 differs from the CPU record")
+        elif len(_load_decisions(cpath)[1]) != r.get("cpu_drops"):
+            problems.append(f"n={n} d={d}: {cpath} drop count differs from the CPU record")
     return refs, problems
 
 
@@ -322,6 +329,7 @@ def run_gpu(args) -> int:
             "check_devices": sorted(devices),
             "cpu_from": args.cpu_ref,
             "data_sha256": ref["data_sha256"],
+            "decisions_sha256": ref["decisions_sha256"],
             "machine": info,
             "versions": vers,
         }

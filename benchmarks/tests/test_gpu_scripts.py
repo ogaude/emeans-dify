@@ -79,6 +79,7 @@ def test_dedup_cpu_side_records_and_cache(dedup_cpu_run):
         assert r["cpu_exact_s"] > 0
         assert r["cpu_drops"] > 0
         assert len(r["data_sha256"]) == 64
+        assert len(r["decisions_sha256"]) == 64
         assert r["versions"]["emeans-core"]
         assert "machine" in r
     assert recs[0]["hybrid"] is None
@@ -206,6 +207,34 @@ def test_dedup_gpu_side_refuses_cpu_check_in_cell(dedup_cpu_run, tmp_path, fake_
     out = tmp_path / "g.jsonl"
     assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 3
     assert [r["n"] for r in _records(out)] == [200]
+
+
+def test_dedup_gpu_side_stale_decisions(dedup_cpu_run, tmp_path, fake_torch, monkeypatch, capsys):
+    """Decisions left by another CPU run (same data) do not match the record: refused."""
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    path = cache / "decisions-200-16.npz"
+    kept, dropped = gpu_dedup._load_decisions(path)
+    dropped.pop(next(iter(dropped)))
+    gpu_dedup._save_decisions(path, kept, dropped)
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 2
+    assert "decisions-200-16.npz sha256 differs" in capsys.readouterr().err
+    assert fake_torch.calls == []
+    assert not out.exists()
+
+
+def test_dedup_gpu_side_refuses_record_without_decisions_sha(dedup_cpu_run, tmp_path, fake_torch,
+                                                             monkeypatch):  # fmt: skip
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    recs = _records(cpu_out)
+    for r in recs:
+        del r["decisions_sha256"]
+    cpu_out.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 2
+    assert fake_torch.calls == []
 
 
 # --- gpu_recall.py --------------------------------------------------------------------------
