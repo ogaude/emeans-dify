@@ -81,6 +81,11 @@ def _lloyd_faiss(x, k, seed, params):
     }
 
 
+class GpuFallbackRefused(RuntimeError):
+    """A GPU engine whose fit ran on another backend or in another precision. cell.py records the
+    class name only, so the cell reads `error (GpuFallbackRefused)` rather than a generic error."""
+
+
 GPU_PRECISION = {"emeans_core_gpu_bf16c": "bf16-centered", "emeans_core_gpu_fp32": "fp32"}
 QUANTIZER_NAME = {"bf16-centered": "bf16_centered", "fp32": "fp32"}
 
@@ -110,9 +115,11 @@ def _emeans_core(x, k, seed, params, *, device, precision):
     info = out.info
     if device == "gpu":
         if out.backend != "gpu":
-            raise RuntimeError(f"backend mismatch: requested gpu, ran {out.backend}")
+            raise GpuFallbackRefused(f"backend mismatch: requested gpu, ran {out.backend}")
         if out.precision != precision:
-            raise RuntimeError(f"precision mismatch: requested {precision}, ran {out.precision}")
+            raise GpuFallbackRefused(
+                f"precision mismatch: requested {precision}, ran {out.precision}"
+            )
     extras = {
         "unused_threshold": params["unused_threshold"],
         "backend": out.backend,

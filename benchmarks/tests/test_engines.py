@@ -110,7 +110,7 @@ def _fake_gpu(monkeypatch, *, backend, precision, requested):
 
 def test_gpu_engine_rejects_precision_fallback(monkeypatch):
     _fake_gpu(monkeypatch, backend="gpu", precision="fp32", requested="bf16-centered")
-    with pytest.raises(RuntimeError, match="precision"):
+    with pytest.raises(engines.GpuFallbackRefused, match="precision"):
         engines.run_engine(
             "emeans_core_gpu_bf16c", _unit_rows(), 10, seed=1, params=engines.default_params()
         )
@@ -118,7 +118,7 @@ def test_gpu_engine_rejects_precision_fallback(monkeypatch):
 
 def test_gpu_engine_rejects_cpu_backend(monkeypatch):
     _fake_gpu(monkeypatch, backend="cpu", precision="fp32", requested="fp32")
-    with pytest.raises(RuntimeError, match="backend"):
+    with pytest.raises(engines.GpuFallbackRefused, match="backend"):
         engines.run_engine(
             "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
         )
@@ -144,3 +144,18 @@ def test_versions_name_core_and_rocm():
     assert isinstance(v["emeans-core"], str)
     assert "emeans-rocm" in v
     assert v["emeans-rocm"] is None
+
+
+def test_cell_records_refused_fallback_by_name(monkeypatch, capsys):
+    import json
+
+    import cell
+
+    _fake_gpu(monkeypatch, backend="cpu", precision="fp32", requested="fp32")
+    monkeypatch.setattr(cell, "_warmup", lambda spec, x: None)
+    monkeypatch.setattr(cell.gen, "load_dataset", lambda name, n, d, seed: _unit_rows(n, d))
+    spec = {"dataset": "synthetic", "engine": "emeans_core_gpu_fp32", "n": 200, "k": 10, "d": 32,
+            "seed": 1, "rep": 0, "key": "t", "params": engines.default_params()}  # fmt: skip
+    assert cell.main(["cell.py", json.dumps(spec)]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out == {"status": "error", "error": "GpuFallbackRefused"}
