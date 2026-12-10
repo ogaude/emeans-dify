@@ -9,15 +9,26 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-PACKAGES = ("faiss-cpu", "numpy", "scikit-learn", "emeans-core", "emeans-rocm", "torch")
+PACKAGES = ("faiss-cpu", "numpy", "scikit-learn", "emeans-core", "emeans-rocm", "torch", "triton")
 # Always recorded (None when not installed): every record names the engine and its AMD backend.
 ALWAYS = ("emeans-core", "emeans-rocm")
 # What must agree for GPU rows to share one table: the fit's code path (emeans-core dispatch,
-# emeans-rocm kernels, the torch/Triton build with its HIP runtime, faiss-cpu used by emeans-core)
-# and the device (the tuned tables are per GPU). numpy and scikit-learn are left out: the fit does
-# not depend on them (numpy only moves arrays; the versions used to score are recorded apart, as
-# score_versions).
-STACK_KEYS = ("emeans-core", "emeans-rocm", "torch", "torch_hip", "hip", "faiss-cpu", "gpu")
+# emeans-rocm kernels, the torch build with its HIP runtime, the Triton compiler, faiss-cpu used by
+# emeans-core) and the device (the tuned tables are per GPU). numpy and scikit-learn are left out:
+# the fit does not depend on them (numpy only moves arrays; the versions used to score are
+# recorded apart, as score_versions).
+STACK_KEYS = (
+    "emeans-core",
+    "emeans-rocm",
+    "torch",
+    "torch_hip",
+    "triton",
+    "hip",
+    "faiss-cpu",
+    "gpu",
+)
+# Fields of a block or score record, outside its versions, that also identify the stack.
+RECORD_KEYS = ("engine", "backend_detail", "emeans_rocm_version")
 
 
 def _cpu_model() -> str:
@@ -85,15 +96,16 @@ def versions() -> dict:
 
 
 def stack_of(rec: dict) -> tuple:
-    """The values of STACK_KEYS in the record's versions (None when absent), then its engine."""
+    """The values of STACK_KEYS in the record's versions (None when absent), then the record's
+    engine, backend_detail and emeans_rocm_version."""
     vers = rec.get("versions") or {}
-    return (*(vers.get(key) for key in STACK_KEYS), rec.get("engine"))
+    return (*(vers.get(key) for key in STACK_KEYS), *(rec.get(key) for key in RECORD_KEYS))
 
 
 def describe_stacks(groups: dict[tuple, list[str]]) -> str:
     """One entry per stack, "<keys whose values differ between stacks> (<its rows>)", joined by
     "; ". `groups` maps a stack_of value to the labels of the rows that have it."""
-    names = (*STACK_KEYS, "engine")
+    names = (*STACK_KEYS, *RECORD_KEYS)
     differing = [i for i in range(len(names)) if len({stack[i] for stack in groups}) > 1]
     return "; ".join(
         f"{' '.join(f'{names[i]}={stack[i]}' for i in differing)} ({', '.join(rows)})"

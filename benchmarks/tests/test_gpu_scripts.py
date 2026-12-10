@@ -284,6 +284,7 @@ META_KEYS = {
     "variant", "precision", "train_s", "wall_s", "peak_allocated_bytes", "peak_reserved_bytes",
     "rung", "backend", "backend_detail", "engine", "emeans_rocm_version",
     "memory_estimate_bytes", "versions", "epochs", "seed", "unused_threshold", "cluster_size", "k",
+    "run_id",
 }  # fmt: skip
 
 
@@ -369,7 +370,6 @@ def test_recall_block_gpu_then_score(recall_cpu_run, tmp_path, fake_torch, monke
         assert sorted(z.files) == ["centroids", "labels"]
         meta = json.loads((cache / f"block-{BASE}-{v}.json").read_text())
         assert META_KEYS <= set(meta)
-        assert "run_id" not in meta
         assert meta["variant"] == v
         assert meta["backend"] == "gpu"
         assert meta["versions"]["gpu"] == "Fake GPU"
@@ -379,6 +379,14 @@ def test_recall_block_gpu_then_score(recall_cpu_run, tmp_path, fake_torch, monke
     }
     assert precisions == {"bf16", "bf16-centered", "fp32"}
     assert "empty_cache" in fake_torch.calls
+    run_ids = {
+        json.loads((cache / f"block-{BASE}-{v}.json").read_text())["run_id"] for v in GPU_VARIANTS
+    }
+    assert len(run_ids) == 1 and len(next(iter(run_ids))) == 32
+    assert gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache",
+                            str(cache)]) == 0  # fmt: skip
+    again = json.loads((cache / f"block-{BASE}-core_gpu_fp32.json").read_text())["run_id"]
+    assert again not in run_ids
 
     out = tmp_path / "score.jsonl"
     args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
@@ -530,7 +538,7 @@ def _blocked_cache(recall_cpu_run, tmp_path, monkeypatch):
     return cache
 
 
-@pytest.mark.parametrize("key", ["emeans-rocm", "torch", "gpu"])
+@pytest.mark.parametrize("key", ["emeans-rocm", "torch", "gpu", "triton"])
 def test_recall_score_refuses_mixed_stacks(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
                                            capsys, key):  # fmt: skip
     cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
@@ -543,6 +551,99 @@ def test_recall_score_refuses_mixed_stacks(recall_cpu_run, tmp_path, fake_torch,
     assert f"{key}=other" in err
     assert f"base={BASE} core_gpu_fp32" in err and f"base={BASE} core_gpu_bf16" in err
     assert "--bases" in err and "block-gpu" in err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("key", ["backend_detail", "emeans_rocm_version"])
+def test_recall_score_refuses_mixed_record_stack_fields(recall_cpu_run, tmp_path, fake_torch,
+                                                        monkeypatch, capsys, key):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m.__setitem__(key, "other"))
+    capsys.readouterr()
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    err = capsys.readouterr().err
+    assert "different stacks" in err and f"{key}=other" in err
+
+
+def test_recall_score_refuses_mixed_runs(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                         capsys):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m.__setitem__("run_id", "f" * 32))
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 2
+    err = capsys.readouterr().err
+    assert "different block-gpu runs" in err and "f" * 32 in err
+    assert f"base={BASE} core_gpu_fp32" in err and f"base={BASE} core_gpu_bf16" in err
+    assert f"--bases {BASE}" in err and "fresh --out" in err
+    assert not out.exists()
+
+
+def test_recall_score_refuses_legacy_mixed_with_run_id(recall_cpu_run, tmp_path, fake_torch,
+                                                       monkeypatch, capsys):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m.pop("run_id"))
+    capsys.readouterr()
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    assert "legacy (no run id)" in capsys.readouterr().err
+
+
+def test_recall_all_legacy_blockings_form_one_run(recall_cpu_run, tmp_path, fake_torch,
+                                                  monkeypatch):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    for v in GPU_VARIANTS:
+        _edit_block(cache, v, lambda m: m.pop("run_id"))
+    problems, loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert problems == [] and len(loaded) == len(GPU_VARIANTS)
+
+
+def test_recall_score_refuses_corrupt_block_npz(recall_cpu_run, tmp_path, fake_torch,
+                                                monkeypatch, capsys):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    npz = cache / f"block-{BASE}-core_gpu_fp32.npz"
+    npz.write_bytes(b"not a zip")
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 2
+    err = capsys.readouterr().err
+    assert f"cannot read {npz}" in err and "core_gpu_fp32" in err
+    assert not out.exists()
+
+
+def test_recall_foreign_corpus_is_reported_before_a_corrupt_npz(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch
+):
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    (cache / f"block-{BASE}-core_gpu_fp32.npz").write_bytes(b"not a zip")
+    _edit_block(cache, "core_gpu_fp32", lambda m: m.__setitem__("corpus_sha256", "0" * 64))
+    problems, _loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert len(problems) == 1 and "fitted on another corpus" in problems[0]
+
+
+def test_recall_score_scores_the_constants_the_blocking_was_fitted_with(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch
+):
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    for v in GPU_VARIANTS:
+        _edit_block(cache, v, lambda m: [m.pop(key) for key in gpu_recall.FIT_CONSTANTS])
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 0
+    for r in _records(out):
+        assert {key: r[key] for key in gpu_recall.FIT_CONSTANTS} == gpu_recall.LEGACY_CONSTANTS
+
+
+def test_recall_score_refuses_legacy_block_when_the_script_constants_moved(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch, capsys
+):
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    for v in GPU_VARIANTS:
+        _edit_block(cache, v, lambda m: [m.pop(key) for key in gpu_recall.FIT_CONSTANTS])
+    monkeypatch.setitem(gpu_recall.FIT_CONSTANTS, "epochs", 6)
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 2
+    err = capsys.readouterr().err
+    assert "epochs 5" in err and "uses 6" in err and "predates" in err
     assert not out.exists()
 
 
@@ -585,6 +686,10 @@ def test_recall_legacy_block_without_fit_constants_passes_on_matching_k(
         _edit_block(cache, v, lambda m: [m.pop(key) for key in gpu_recall.FIT_CONSTANTS])
     problems, loaded = gpu_recall.check_blockings(cache, [BASE])
     assert problems == [] and len(loaded) == len(GPU_VARIANTS)
+    monkeypatch.setitem(gpu_recall.FIT_CONSTANTS, "epochs", 6)
+    problems, _loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert len(problems) == len(GPU_VARIANTS) and all("epochs" in p for p in problems)
+    monkeypatch.setitem(gpu_recall.FIT_CONSTANTS, "epochs", gpu_recall.LEGACY_CONSTANTS["epochs"])
     _edit_block(cache, "core_gpu_bf16", lambda m: m.__setitem__("k", m["k"] + 1))
     problems, _loaded = gpu_recall.check_blockings(cache, [BASE])
     assert len(problems) == 1 and "core_gpu_bf16" in problems[0] and "k" in problems[0]
@@ -624,6 +729,9 @@ def test_recall_score_scores_the_blockings_it_validated(recall_cpu_run, tmp_path
         result = real(*a, **k)
         for p in cache.glob("block-*"):
             p.unlink()
+        for pattern in ("corpus-*", "exact-*"):
+            for p in cache.glob(pattern):
+                p.unlink()
         return result
 
     monkeypatch.setattr(gpu_recall, "check_blockings", check_then_wipe)

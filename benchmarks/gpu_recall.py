@@ -23,16 +23,18 @@ Three stages, so the GPU process holds the GPU only for the GPU fits:
   that has the wrong label count; one whose engine/rung is not emeans-rocm/rocm-triton; one whose
   backend is not gpu or whose precision is wrong; one whose k or fit constants (epochs, seed,
   unused threshold, cluster size) are not the script's (jsons written before the constants were
-  recorded are checked on k alone); an incomplete blocking (an npz or a json without the other);
-  and blockings from different stacks (versions of emeans-core, emeans-rocm, torch, HIP,
-  faiss-cpu, the GPU, or the engine). `--stage cpu` removes the blockings of a base whose corpus
-  it regenerated differently.
+  recorded are trusted only while the script's constants equal LEGACY_CONSTANTS); an incomplete
+  blocking (an npz or a json without the other) or an unreadable npz; blockings from different
+  block-gpu runs (every invocation stamps a `run_id`; jsons without one form one legacy group);
+  and blockings from different stacks (versions of emeans-core, emeans-rocm, torch, Triton, HIP,
+  faiss-cpu, the GPU, or the engine, backend detail and emeans-rocm version). `--stage cpu`
+  removes the blockings of a base whose corpus it regenerated differently.
 
 Cache layout (`--cache`, `<base>` being the --bases value; every file is written to a temporary
 name and renamed): `corpus-<base>.npz` (`x`, `pairs`) and `corpus-<base>.json` (n, n_pairs,
 sha256 of x, gen_s, exact_s, drops, versions; written last), `exact-<base>.npz` (`dropped`),
 `block-<base>-<variant>.npz` (`labels`, `centroids`) and `block-<base>-<variant>.json` (the fit's
-meta, fit constants and versions, written after its npz: a json means a complete pair).
+meta, run_id, fit constants and versions, written after its npz: a json means a complete pair).
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ import os
 import sys
 import time
 import types
+import uuid
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -63,6 +67,10 @@ SEED = 1234
 UNUSED = 0.1
 # The fit constants a block json records next to k; check_blockings compares them with these.
 FIT_CONSTANTS = {"epochs": EPOCHS, "seed": SEED, "unused_threshold": UNUSED, "cluster_size": SIZE}
+# The fit constants of the v1.1 cache, read from every record of results/v1.1/gpu_recall.jsonl
+# (equal to the script's at v1.1). Block jsons written before the constants were recorded are
+# trusted only while the script still uses these values.
+LEGACY_CONSTANTS = {"epochs": 5, "seed": 1234, "unused_threshold": 0.1, "cluster_size": 50}
 PAIR_FRACTION = 0.075
 GPU_VARIANTS = {
     "core_gpu_bf16": "bf16",
@@ -172,21 +180,22 @@ def _score(x: np.ndarray, exact_dropped: set[int], labels, cents) -> dict:
     }
 
 
-def _record(base: int, meta: dict, variant: str, corpus_seed: int) -> dict:
+def _record(base: int, meta: dict, variant: str, corpus_seed: int, constants: dict, k: int) -> dict:
+    """The record's fit constants are the ones the blocking was fitted with."""
     n = meta["n"]
     return {
         "n": n,
         "base_rows": base,
         "pairs": meta["n_pairs"],
         "variant": variant,
-        "k": _k(n),
-        "cluster_size": SIZE,
+        "k": k,
+        "cluster_size": constants["cluster_size"],
         "neighbours": NEIGHBOURS,
         "threshold": THRESHOLD,
-        "epochs": EPOCHS,
-        "seed": SEED,
+        "epochs": constants["epochs"],
+        "seed": constants["seed"],
         "corpus_seed": corpus_seed,
-        "unused_threshold": UNUSED,
+        "unused_threshold": constants["unused_threshold"],
         "exact_drops": meta["drops"],
         "exact_cpu_s": meta["exact_s"],
     }
@@ -224,25 +233,42 @@ def _drop_stale_blockings(cache: Path, base: int, sha256: str) -> None:
             _drop_variant(cache, base, variant)
 
 
-def check_blockings(cache: Path, bases: list[int]) -> tuple[list[str], dict[tuple[int, str], dict]]:
-    """Problems with the cached GPU blockings, and the blockings read, as
-    {(base, variant): {"meta", "labels", "centroids"}}.
+def _read_npz(path: Path, *keys: str) -> tuple[list | None, str | None]:
+    """The arrays `keys` of an npz copied into memory, or (None, the reason it cannot be read)."""
+    try:
+        with np.load(path) as z:
+            return [np.array(z[key]) for key in keys], None
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError, EOFError) as exc:
+        return None, f"cannot read {path}: {exc}"
 
-    A problem is: an incomplete blocking (npz or json alone); one fitted on another corpus; one
-    with the wrong label count; one that is not an emeans-rocm rocm-triton fit; the wrong backend
-    or precision; a k other than the script's, or fit constants (epochs, seed, unused threshold,
-    cluster size) other than the script's; and complete blockings from different stacks (see
-    machine.STACK_KEYS). Jsons written before the constants were recorded (the v1.1 cache) carry
-    only k, so a missing constant is accepted when k matches; k is the only fit constant they
-    recorded. Each json and npz is read once and the checks run on that copy, which is also what
-    the caller scores. Only GPU_VARIANTS are checked, so the CPU variant, which is never cached as
-    a blocking, is exempt by construction."""
+
+def check_blockings(
+    cache: Path, bases: list[int], corpus_meta: dict[int, dict] | None = None
+) -> tuple[list[str], dict[tuple[int, str], dict]]:
+    """Problems with the cached GPU blockings, and the blockings read, as
+    {(base, variant): {"meta", "labels", "centroids", "constants"}}.
+
+    A problem is: an incomplete blocking (npz or json alone); one whose npz cannot be read; one
+    fitted on another corpus (checked before the npz is opened); one with the wrong label count;
+    one that is not an emeans-rocm rocm-triton fit; the wrong backend or precision; a k other than
+    the script's, or fit constants (epochs, seed, unused threshold, cluster size) other than the
+    script's; complete blockings from different block-gpu runs (jsons without a run id form one
+    legacy group); and complete blockings from different stacks (see machine.STACK_KEYS). Jsons
+    written before the constants were recorded (the v1.1 cache) lack them: each missing constant
+    is taken as its LEGACY_CONSTANTS value, accepted only while the script's constant is the same,
+    and "constants" holds the values the blocking was fitted with. `corpus_meta` maps a base to
+    its corpus json already read; a base missing from it is read here. Each json and npz is read
+    once and the checks run on that copy, which is also what the caller scores. Only GPU_VARIANTS
+    are checked, so the CPU variant, which is never cached as a blocking, is exempt by
+    construction."""
     problems: list[str] = []
     loaded: dict[tuple[int, str], dict] = {}
     stacks: dict[tuple, list[str]] = {}
+    runs: dict[str | None, list[str]] = {}
     for base in bases:
-        _cpath, jpath, _epath = corpus_paths(cache, base)
-        meta = json.loads(jpath.read_text())
+        meta = (corpus_meta or {}).get(base)
+        if meta is None:
+            meta = json.loads(corpus_paths(cache, base)[1].read_text())
         for variant, precision in GPU_VARIANTS.items():
             npz, js = block_paths(cache, base, variant)
             if npz.is_file() != js.is_file():
@@ -255,12 +281,16 @@ def check_blockings(cache: Path, bases: list[int]) -> tuple[list[str], dict[tupl
             if not js.is_file():
                 continue
             block = json.loads(js.read_text())
-            with np.load(npz) as z:
-                labels, cents = np.array(z["labels"]), np.array(z["centroids"])
             before = len(problems)
             if block.get("corpus_sha256") != meta.get("sha256"):
                 problems.append(f"base={base} {variant}: {js} was fitted on another corpus")
-            elif len(labels) != meta["n"]:
+                continue
+            arrays, why = _read_npz(npz, "labels", "centroids")
+            if arrays is None:
+                problems.append(f"base={base} {variant}: {why}; run --stage block-gpu again")
+                continue
+            labels, cents = arrays
+            if len(labels) != meta["n"]:
                 problems.append(f"base={base} {variant}: {npz} has not {meta['n']} labels")
             else:
                 try:
@@ -283,19 +313,44 @@ def check_blockings(cache: Path, bases: list[int]) -> tuple[list[str], dict[tupl
                         f"{_k(meta['n'])}"
                     )
                 for key, value in FIT_CONSTANTS.items():
-                    if key in block and block[key] != value:
+                    if key in block:
+                        if block[key] != value:
+                            problems.append(
+                                f"base={base} {variant}: {js} has {key} {block[key]!r}, "
+                                f"expected {value!r}"
+                            )
+                    elif value != LEGACY_CONSTANTS[key]:
                         problems.append(
-                            f"base={base} {variant}: {js} has {key} {block[key]!r}, expected "
-                            f"{value!r}"
+                            f"base={base} {variant}: {js} predates recorded fit constants and "
+                            f"was fitted with {key} {LEGACY_CONSTANTS[key]!r}, the script now "
+                            f"uses {value!r}; run --stage block-gpu again"
                         )
             if len(problems) == before:
-                loaded[(base, variant)] = {"meta": block, "labels": labels, "centroids": cents}
-                stacks.setdefault(machine.stack_of(block), []).append(f"base={base} {variant}")
+                constants = {key: block.get(key, LEGACY_CONSTANTS[key]) for key in FIT_CONSTANTS}
+                loaded[(base, variant)] = {
+                    "meta": block,
+                    "labels": labels,
+                    "centroids": cents,
+                    "constants": constants,
+                }
+                label = f"base={base} {variant}"
+                stacks.setdefault(machine.stack_of(block), []).append(label)
+                runs.setdefault(block.get("run_id"), []).append(label)
+    affected = ",".join(str(b) for b in sorted({b for b, _v in loaded}))
+    redo = (
+        f"run --stage block-gpu once with --bases {affected} so every blocking comes from one "
+        "run and stack, then score into a fresh --out"
+    )
+    if len(runs) > 1:
+        named = "; ".join(
+            f"{'run ' + str(run) if run else 'legacy (no run id)'} ({', '.join(rows)})"
+            for run, rows in runs.items()
+        )
+        problems.append(f"cached GPU blockings come from different block-gpu runs: {named}; {redo}")
     if len(stacks) > 1:
         problems.append(
             "cached GPU blockings come from different stacks: "
-            f"{machine.describe_stacks(stacks)}; narrow --bases to one stack or run --stage "
-            "block-gpu again on every base"
+            f"{machine.describe_stacks(stacks)}; {redo}"
         )
     return problems, loaded
 
@@ -344,7 +399,7 @@ def stage_cpu(args) -> int:
         wall_s = time.perf_counter() - t0
         scored = _score(x, set(ed), res.labels, res.centroids)
         rec = {
-            **_record(base, meta, "core_cpu", args.corpus_seed),
+            **_record(base, meta, "core_cpu", args.corpus_seed, FIT_CONSTANTS, _k(len(x))),
             **scored,
             "train_s": res.train_ms / 1e3,
             "cluster_wall_s": wall_s,
@@ -363,9 +418,15 @@ def stage_cpu(args) -> int:
     return 0
 
 
-def check_corpus(cache: Path, bases: list[int], need_exact: bool) -> list[str]:
-    """Problems with the cached corpora (missing files, x not matching its sha256)."""
-    problems = []
+def check_corpus(
+    cache: Path, bases: list[int], need_exact: bool
+) -> tuple[list[str], dict[int, dict]]:
+    """Problems with the cached corpora (missing or unreadable files, x not matching its sha256),
+    and the corpora read, as {base: {"x", "meta", "exact"}} (exact is the set of rows exact dedup
+    drops, None when not needed). Each file is read once; only bases without problems are
+    returned."""
+    problems: list[str] = []
+    corpora: dict[int, dict] = {}
     for base in bases:
         cpath, jpath, epath = corpus_paths(cache, base)
         need = [cpath, jpath] + ([epath] if need_exact else [])
@@ -374,9 +435,23 @@ def check_corpus(cache: Path, bases: list[int], need_exact: bool) -> list[str]:
             problems += [f"base={base}: {p} missing" for p in missing]
             continue
         meta = json.loads(jpath.read_text())
-        if sha256_array(np.load(cpath)["x"]) != meta.get("sha256"):
+        arrays, why = _read_npz(cpath, "x")
+        if arrays is None:
+            problems.append(f"base={base}: {why}")
+            continue
+        x = np.ascontiguousarray(arrays[0], dtype=np.float32)
+        if sha256_array(x) != meta.get("sha256"):
             problems.append(f"base={base}: x in {cpath} does not match the sha256 in {jpath}")
-    return problems
+            continue
+        exact = None
+        if need_exact:
+            arrays, why = _read_npz(epath, "dropped")
+            if arrays is None:
+                problems.append(f"base={base}: {why}")
+                continue
+            exact = {int(j) for j in arrays[0]}
+        corpora[base] = {"x": x, "meta": meta, "exact": exact}
+    return problems, corpora
 
 
 def _refuse(problems: list[str], what: str) -> int:
@@ -404,7 +479,7 @@ def _fit(emeans_core, x, k, precision):
 def stage_block_gpu(args) -> int:
     cache = Path(args.cache)
     bases = _bases(args)
-    problems = check_corpus(cache, bases, need_exact=False)
+    problems, corpora = check_corpus(cache, bases, need_exact=False)
     if problems:
         return _refuse(problems, "the GPU was not touched")
 
@@ -416,9 +491,9 @@ def stage_block_gpu(args) -> int:
         "hip": torch.version.hip,
         "gpu": torch.cuda.get_device_name(0),
     }
+    run_id = uuid.uuid4().hex
     for base in bases:
-        cpath, jpath, _ = corpus_paths(cache, base)
-        x = np.ascontiguousarray(np.load(cpath)["x"], dtype=np.float32)
+        x = corpora[base]["x"]
         n = len(x)
         k = _k(n)
         for variant, precision in GPU_VARIANTS.items():
@@ -455,6 +530,7 @@ def stage_block_gpu(args) -> int:
                 "k": k,
                 **FIT_CONSTANTS,
                 "variant": variant,
+                "run_id": run_id,
                 "precision": res.precision,
                 "backend": res.backend,
                 "train_s": info["train_ns"] / 1e9,
@@ -462,7 +538,7 @@ def stage_block_gpu(args) -> int:
                 "peak_allocated_bytes": int(torch.cuda.max_memory_allocated()),
                 "peak_reserved_bytes": int(torch.cuda.max_memory_reserved()),
                 **{key: info.get(key) for key in META_KEYS},
-                "corpus_sha256": json.loads(jpath.read_text())["sha256"],
+                "corpus_sha256": corpora[base]["meta"]["sha256"],
                 "versions": vers,
             }
             npz, js = block_paths(cache, base, variant)
@@ -486,10 +562,10 @@ def stage_block_gpu(args) -> int:
 def stage_score(args) -> int:
     cache, out = Path(args.cache), Path(args.out)
     bases = _bases(args)
-    problems = check_corpus(cache, bases, need_exact=True)
+    problems, corpora = check_corpus(cache, bases, need_exact=True)
     if problems:
         return _refuse(problems, "nothing scored")
-    problems, loaded = check_blockings(cache, bases)
+    problems, loaded = check_blockings(cache, bases, {b: c["meta"] for b, c in corpora.items()})
     if problems:
         for p in problems:
             print(f"error: {p}", file=sys.stderr)
@@ -497,10 +573,7 @@ def stage_score(args) -> int:
         return 2
     info, vers = machine.machine_info(), machine.versions()
     for base in bases:
-        cpath, jpath, epath = corpus_paths(cache, base)
-        x = np.ascontiguousarray(np.load(cpath)["x"], dtype=np.float32)
-        meta = json.loads(jpath.read_text())
-        exact = {int(j) for j in np.load(epath)["dropped"]}
+        x, meta, exact = (corpora[base][key] for key in ("x", "meta", "exact"))
         for variant in GPU_VARIANTS:
             block = loaded.get((base, variant))
             if block is None:
@@ -509,7 +582,14 @@ def stage_score(args) -> int:
             bmeta = block["meta"]
             scored = _score(x, exact, block["labels"], block["centroids"])
             rec = {
-                **_record(base, meta, variant, meta.get("corpus_seed", args.corpus_seed)),
+                **_record(
+                    base,
+                    meta,
+                    variant,
+                    meta.get("corpus_seed", args.corpus_seed),
+                    block["constants"],
+                    bmeta["k"],
+                ),
                 **scored,
                 "train_s": bmeta["train_s"],
                 "fit_wall_s": bmeta["wall_s"],
