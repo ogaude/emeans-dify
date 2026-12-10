@@ -198,14 +198,15 @@ aucune requête `DELETE` n'a été faite. Détails, similarités et lacunes :
 
 e-means via emeans-core (sur CPU, et sur GPU AMD avec emeans-rocm) face à Lloyd (scikit-learn) et
 Lloyd (faiss), sur des embeddings synthétiques à graine fixe en d = 768, tous les moteurs étant
-notés par un même évaluateur. Le temps mural compare des quantités de travail différentes
-(5 époques e-means contre jusqu'à 25 itérations de Lloyd ; la colonne des itérations donne le
-nombre), ce n'est donc pas un coût par itération. Mesuré avec emeans-core 0.2.5 et emeans-rocm
-0.2.16 sur un Intel Core Ultra 5 225 (10 threads) et un AMD Radeon RX 9060 XT ; l'hôte était
-partagé avec des charges sans rapport, et les grilles CPU ont commencé à une charge moyenne
-d'environ 1 et fini entre 10 et 12, donc les temps inférieurs à environ 1 s sont bruités. La colonne Engine source donne le moteur e-means que emeans-core a signalé pour chaque
-exécution, en version abrégée ; un tiret signifie qu'aucun n'a été signalé (les moteurs de Lloyd
-n'en signalent aucun) ou que la cellule n'est pas allée jusqu'au bout.
+notés par un même évaluateur. Le temps mural compare des quantités de travail différentes (5 époques
+e-means contre jusqu'à 25 itérations de Lloyd ; la colonne des itérations donne le nombre), ce n'est
+donc pas un coût par itération. Mesuré avec emeans-core 0.2.5 et emeans-rocm 0.2.16 sur un Intel
+Core Ultra 5 225 (10 threads) et un AMD Radeon RX 9060 XT ; l'hôte était partagé avec des charges
+sans rapport, et les grilles CPU ont commencé à une charge moyenne d'environ 1 et fini entre 10 et
+12, donc les temps inférieurs à environ 1 s sont bruités. La colonne Engine source donne le moteur
+e-means qu'emeans-core a signalé pour chaque exécution, en version abrégée ; un tiret signifie
+qu'aucun n'a été signalé (les moteurs de Lloyd n'en signalent aucun) ou que la cellule n'est pas
+allée jusqu'au bout.
 
 <!-- bench:start -->
 ### Latency on synthetic data
