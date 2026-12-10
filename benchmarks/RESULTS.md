@@ -246,7 +246,7 @@ Inertia per point is `1 - max cosine` to the unit-normalised centroids, measured
 
 ## v1.0 results (history)
 
-These rows were measured with the v1.0 code: faiss `NumpyEmeans` on the CPU and emeans-rocm 0.2.11 called directly on the GPU. The sidecar no longer runs that code; the rows are kept as history and are not comparable cell for cell with the v1.1 rows.
+These rows were measured with the v1.0 code: faiss `NumpyEmeans` on the CPU and emeans-rocm 0.2.11 called directly on the GPU. The sidecar no longer runs that code; the rows are kept as history and are not comparable cell for cell with the v1.1 rows. GPU peak memory in particular measures different work: the v1.0 peak covers the upload and the training, the v1.1 peak the whole emeans-core fit, which adds an FP32 labelling pass over every row.
 
 ### Latency on synthetic data
 
