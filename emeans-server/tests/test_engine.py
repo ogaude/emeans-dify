@@ -242,8 +242,7 @@ def test_unknown_device_fails_at_startup(raw, monkeypatch):
     assert "EMEANS_DEVICE must be 'cpu' or 'auto'" in str(e.value)
 
 
-@pytest.mark.parametrize("engine_info", [{}, {"engine": ""}, {"engine": None}])
-def test_cpu_cluster_engine_falls_back_to_core_label(monkeypatch, engine_info):
+def _cpu_cluster_without_engine(monkeypatch, engine_info):
     import dataclasses
 
     import emeans_core
@@ -260,10 +259,35 @@ def test_cpu_cluster_engine_falls_back_to_core_label(monkeypatch, engine_info):
         return dataclasses.replace(out, info=info)
 
     monkeypatch.setattr(emeans_core, "fit", fit_without_engine)
+
+    def no_backend_info(*args, **kwargs):
+        raise AssertionError("a CPU fit must not call emeans_core.backend_info")
+
+    monkeypatch.setattr(emeans_core, "backend_info", no_backend_info)
     x = np.random.default_rng(0).standard_normal((60, 8)).astype(np.float32)
     x /= np.linalg.norm(x, axis=1, keepdims=True)
-    res = cluster(x, 4, seed=1, nepochs=2, unused_threshold=0.1)
+    return cluster(x, 4, seed=1, nepochs=2, unused_threshold=0.1)
+
+
+@pytest.mark.parametrize("engine_info", [{}, {"engine": ""}, {"engine": None}])
+def test_cpu_cluster_engine_falls_back_to_cpu_label(monkeypatch, engine_info):
+    import importlib.metadata
+
+    import emeans_core
+
+    expected = emeans_core.backend_info(include_gpu=False)["cpu_engine"]
+    res = _cpu_cluster_without_engine(monkeypatch, engine_info)
     assert res.trained
-    assert res.engine == emeans_core.backend_info(include_gpu=False)["cpu_engine"]
-    assert res.engine.startswith("faiss-cpu ")
-    assert res.engine.endswith(" NumpyEmeans")
+    assert res.engine == expected
+    assert res.engine == f"faiss-cpu {importlib.metadata.version('faiss-cpu')} NumpyEmeans"
+
+
+def test_cpu_cluster_engine_fallback_without_faiss_metadata(monkeypatch):
+    import importlib.metadata
+
+    def missing(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    res = _cpu_cluster_without_engine(monkeypatch, {})
+    assert res.engine == "faiss-cpu ? NumpyEmeans"
