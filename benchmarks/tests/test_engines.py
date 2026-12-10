@@ -142,8 +142,9 @@ def test_gpu_engine_extras_with_fake_fit(monkeypatch):
 def test_versions_name_core_and_rocm():
     v = machine.versions()
     assert isinstance(v["emeans-core"], str)
+    # The key is always there; its value depends on the venv (None here, a version in a ROCm venv).
     assert "emeans-rocm" in v
-    assert v["emeans-rocm"] is None
+    assert v["emeans-rocm"] is None or isinstance(v["emeans-rocm"], str)
 
 
 def test_cell_records_refused_fallback_by_name(monkeypatch, capsys):
