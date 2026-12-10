@@ -353,11 +353,20 @@ def _latest_per_key(recs: list[dict]) -> list[dict]:
     return list(latest.values())
 
 
+def _latest(recs: list[dict], key) -> list[dict]:
+    """The last record per key, in first-seen key order (the scripts only append, so a re-run
+    of a cell adds a record and the newest one wins, as in `_latest_per_key`)."""
+    latest: dict = {}
+    for r in recs:
+        latest[key(r)] = r
+    return list(latest.values())
+
+
 def render_sections(recs: list[dict], section: str | None = None) -> str:
     out: list[str] = []
-    dedup = [r for r in recs if _is_dedup(r)]
-    dedup_cpu = [r for r in recs if _is_dedup_cpu(r)]
-    recall = [r for r in recs if _is_recall(r)]
+    dedup = _latest([r for r in recs if _is_dedup(r)], lambda r: (r["d"], r["n"]))
+    dedup_cpu = _latest([r for r in recs if _is_dedup_cpu(r)], lambda r: (r["d"], r["n"]))
+    recall = _latest([r for r in recs if _is_recall(r)], lambda r: (r["n"], r["variant"]))
     rerank = [r for r in recs if _is_rerank(r)]
     pipeline = [r for r in recs if _is_pipeline(r)]
     recs = _latest_per_key(recs)

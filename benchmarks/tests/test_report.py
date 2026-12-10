@@ -331,3 +331,20 @@ def test_unparsable_line_is_named(tmp_path, capsys):
     assert report.main(["--in", str(path), "--out", str(tmp_path / "R.md")]) == 2
     assert f"{path}:2: not a JSON record" in capsys.readouterr().err
     assert not (tmp_path / "R.md").exists()
+
+
+def test_rerun_dedup_and_recall_rows_show_latest_record_only():
+    old_gpu = {**_gpu_dedup({"emeans-core": "0.2.5"}), "gpu_exact_s": 9.0}
+    new_gpu = _gpu_dedup({"emeans-core": "0.2.5"})
+    old_cpu = {**_dedup_cpu(100), "cpu_exact_s": 9.0}
+    new_cpu = _dedup_cpu(100)
+    old_rec = _recall("core_gpu_fp32", recall=0.5)
+    new_rec = _recall("core_gpu_fp32")
+    other = _recall("core_cpu")
+    text = report.render_sections([old_gpu, old_cpu, old_rec, other, new_gpu, new_cpu, new_rec])
+    assert text.count("| 384 | 20000 | 0.530 |") == 1
+    assert "| 0.210 |" in text and "9.000" not in text
+    assert text.count("| 384 | 100 | 0.250 | 500 |") == 1
+    assert text.count("e-means (emeans-core, GPU, FP32) |") == 1
+    assert "| 0.921 |" in text and "| 0.500 |" not in text
+    assert "e-means (emeans-core, CPU) | 0.921 |" in text
