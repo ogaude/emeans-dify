@@ -1,3 +1,4 @@
+import importlib.metadata
 import logging
 import sys
 
@@ -134,9 +135,7 @@ def fake_cluster(monkeypatch, behavior=None):
             raise behavior
         kw = {key: v for key, v in kw.items() if key != "vram_fraction"}
         res = cluster(x, k, **kw)
-        return dataclasses.replace(
-            res, quantizer="bf16_centered", engine="emeans_rocm.QuantizedEmeans"
-        )
+        return dataclasses.replace(res, quantizer="bf16_centered", engine="emeans-rocm 0.2.16")
 
     monkeypatch.setattr("emeans_server.api.cluster.cluster_gpu", fake)
     return calls
@@ -155,7 +154,7 @@ def test_cluster_uses_gpu_above_gate(clustered, rocm, monkeypatch):
     calls = fake_cluster(monkeypatch)
     x = clustered(60, 8, 5)
     m = post_cluster(client(), x, k=5, seed=7, nepochs=3, unused_threshold=0.2).json()["meta"]
-    assert m["backend"] == "rocm" and m["engine"] == "emeans_rocm.QuantizedEmeans"
+    assert m["backend"] == "rocm" and m["engine"] == "emeans-rocm 0.2.16"
     assert m["quantizer"] == "bf16_centered"
     assert calls == [
         (60, 5, {"seed": 7, "nepochs": 3, "unused_threshold": 0.2, "vram_fraction": 0.5})
@@ -338,6 +337,13 @@ def test_gpu_buffers_released_before_empty_cache(monkeypatch, which, fails):
 # ---------- GPU clustering through emeans-core (fakes at the core boundary) ----------
 
 
+def core_engine_label(rocm_version):
+    """The `info["engine"]` string emeans-core reports for each kind of GPU fit."""
+    if rocm_version is not None:
+        return f"emeans-rocm {rocm_version}"
+    return f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
+
+
 def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_version="0.2.16"):
     """Replace emeans_core.fit for GPU calls only; CPU calls (the fallback) reach the real one.
 
@@ -369,7 +375,12 @@ def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_ve
             seed=kw["seed"],
             unused_threshold=kw["unused_threshold"],
         )
-        info = {**out.info, "emeans_rocm_version": rocm_version, "rung": "rocm-triton"}
+        info = {
+            **out.info,
+            "emeans_rocm_version": rocm_version,
+            "rung": "rocm-triton",
+            "engine": core_engine_label(rocm_version),
+        }
         return emeans_core.FitOutput(
             centroids=out.centroids,
             labels=out.labels,
@@ -412,7 +423,7 @@ def test_cluster_gpu_calls_core_with_planned_arguments(clustered, rocm, monkeypa
     ]
     m = b["meta"]
     assert m["backend"] == "rocm" and "fallback_reason" not in m
-    assert m["engine"] == "emeans_rocm.QuantizedEmeans" and m["quantizer"] == "bf16_centered"
+    assert m["engine"] == "emeans-rocm 0.2.16" and m["quantizer"] == "bf16_centered"
     want = cluster(x, 5, seed=7, nepochs=3, unused_threshold=0.2)
     assert np.array_equal(np.asarray(b["labels"], dtype=np.int64), want.labels)
     assert b["sizes"] == want.sizes.tolist()
@@ -462,12 +473,19 @@ def test_cluster_core_error_falls_back_with_cooldown(clustered, rocm, monkeypatc
     assert len(calls) == 1  # cooldown: the second request does not try the GPU
 
 
-def test_cluster_core_fp32_rung_reports_stock_engine(clustered, rocm, monkeypatch):
+def test_cluster_core_reports_core_engine_label_for_stock_fit(clustered, rocm, monkeypatch):
     fake_core_fit(monkeypatch, precision="fp32", rocm_version=None)
     m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
     assert m["backend"] == "rocm"
     assert m["quantizer"] == "fp32"
-    assert m["engine"] == "faiss.contrib.e_means.QuantizedEmeans"
+    assert m["engine"] == f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
+
+
+@pytest.mark.parametrize("rocm_version", ["0.2.16", None])
+def test_cluster_meta_engine_equals_core_info_engine(clustered, rocm, monkeypatch, rocm_version):
+    fake_core_fit(monkeypatch, rocm_version=rocm_version)
+    m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
+    assert m["engine"] == core_engine_label(rocm_version)
 
 
 def test_cluster_k_equals_n_never_calls_core_gpu(clustered, rocm, monkeypatch):

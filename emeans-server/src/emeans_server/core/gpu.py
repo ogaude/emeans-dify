@@ -121,10 +121,6 @@ def cluster_gpu(
     )
 
 
-STOCK_GPU_ENGINE = "faiss.contrib.e_means.QuantizedEmeans"
-ROCM_GPU_ENGINE = "emeans_rocm.QuantizedEmeans"
-
-
 def _fit_on_core(x, k, seed, nepochs, unused_threshold, vram_fraction):
     out = emeans_core.fit(
         x,
@@ -152,9 +148,5 @@ def _fit_on_core(x, k, seed, nepochs, unused_threshold, vram_fraction):
         assign_ms=out.info["assign_ns"] / 1e6,
         trained=True,
         quantizer="bf16_centered" if out.precision == "bf16-centered" else out.precision,
-        # emeans-core reports no class name: emeans-rocm's QuantizedEmeans ran when its version is
-        # set, else core's stock GPU e-means from faiss.contrib.e_means.
-        engine=(
-            ROCM_GPU_ENGINE if out.info.get("emeans_rocm_version") is not None else STOCK_GPU_ENGINE
-        ),
+        engine=out.info.get("engine"),
     )
