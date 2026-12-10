@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+import machine
+
 LABELS = {
     "emeans_core_cpu": "e-means (emeans-core, CPU)",
     "lloyd_sklearn": "Lloyd's (scikit-learn)",
@@ -391,11 +393,28 @@ def _latest(recs: list[dict], key) -> list[dict]:
     return list(latest.values())
 
 
+def recall_stack_problem(recs: list[dict]) -> str | None:
+    """A message when the GPU recall rows come from more than one stack, else None."""
+    groups: dict[tuple, list[str]] = {}
+    for r in recs:
+        if "gpu" in r["variant"]:
+            groups.setdefault(machine.stack_of(r), []).append(f"n={r['n']} {r['variant']}")
+    if len(groups) < 2:
+        return None
+    return (
+        "the GPU recall rows mix stacks, one table would compare different software or devices: "
+        f"{machine.describe_stacks(groups)}"
+    )
+
+
 def render_sections(recs: list[dict], section: str | None = None) -> str:
     out: list[str] = []
     dedup = _latest([r for r in recs if _is_dedup(r)], lambda r: (r["d"], r["n"]))
     dedup_cpu = _latest([r for r in recs if _is_dedup_cpu(r)], lambda r: (r["d"], r["n"]))
     recall = _latest([r for r in recs if _is_recall(r)], lambda r: (r["n"], r["variant"]))
+    problem = recall_stack_problem(recall)
+    if problem:
+        raise ValueError(problem)
     rerank = [r for r in recs if _is_rerank(r)]
     pipeline = [r for r in recs if _is_pipeline(r)]
     recs = _latest_per_key(recs)
@@ -579,12 +598,21 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     extra = Path(args.extra).read_text() if args.extra else None
     v10_extra = Path(args.v10_extra).read_text() if args.v10_extra else None
+    try:
+        page = (
+            render_page(recs, args.section, extra=extra, v10=v10, v10_extra=v10_extra)
+            if args.out
+            else None
+        )
+        body = render_sections(recs, args.section) if args.readme else None
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.out:
-        page = render_page(recs, args.section, extra=extra, v10=v10, v10_extra=v10_extra)
         Path(args.out).write_text(page)
     if args.readme:
         path = Path(args.readme)
-        new = replace_between_markers(path.read_text(), render_sections(recs, args.section))
+        new = replace_between_markers(path.read_text(), body)
         if new is None:
             print(f"error: {START} / {END} markers not found in {path}", file=sys.stderr)
             return 1

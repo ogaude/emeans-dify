@@ -244,6 +244,30 @@ def test_recall_table():
     assert len(labels) == len(report.RECALL_LABELS)
 
 
+def _stack(rocm):
+    return {"emeans-core": "0.2.5", "emeans-rocm": rocm, "torch": "2.14", "gpu": "G", "hip": "7"}
+
+
+def test_recall_refuses_mixed_gpu_stacks(tmp_path, capsys):
+    a = _recall("core_gpu_bf16", versions=_stack("0.2.16"))
+    b = _recall("core_gpu_fp32", versions=_stack("0.2.17"))
+    path = _write(tmp_path / "a.jsonl", [a, b])
+    out = tmp_path / "out.md"
+    assert report.main(["--in", str(path), "--out", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert "mix stacks" in err and "emeans-rocm=0.2.16" in err and "emeans-rocm=0.2.17" in err
+    assert "n=21500 core_gpu_bf16" in err and "n=21500 core_gpu_fp32" in err
+    assert not out.exists()
+
+
+def test_recall_cpu_rows_do_not_trigger_the_stack_check():
+    cpu = _recall("core_cpu", versions={"emeans-core": "0.2.5", "emeans-rocm": None})
+    gpu = _recall("core_gpu_bf16", versions=_stack("0.2.16"))
+    gpu2 = _recall("core_gpu_fp32", n=43000, versions=_stack("0.2.16"))
+    assert report.recall_stack_problem([cpu, gpu, gpu2]) is None
+    assert "e-means (emeans-core, CPU)" in report.render_sections([cpu, gpu, gpu2])
+
+
 def test_dedup_cpu_table():
     hyb = {"s": 0.5, "k": 400, "neighbours": 16, "cluster_size": 50, "drops": 499,
            "recall": 0.998, "false_drops": 0}  # fmt: skip

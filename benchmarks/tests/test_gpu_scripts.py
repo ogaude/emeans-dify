@@ -283,7 +283,7 @@ GPU_VARIANTS = ("core_gpu_bf16", "core_gpu_bf16_centered", "core_gpu_fp32")
 META_KEYS = {
     "variant", "precision", "train_s", "wall_s", "peak_allocated_bytes", "peak_reserved_bytes",
     "rung", "backend", "backend_detail", "engine", "emeans_rocm_version",
-    "memory_estimate_bytes", "versions",
+    "memory_estimate_bytes", "versions", "epochs", "seed", "unused_threshold", "cluster_size", "k",
 }  # fmt: skip
 
 
@@ -369,6 +369,7 @@ def test_recall_block_gpu_then_score(recall_cpu_run, tmp_path, fake_torch, monke
         assert sorted(z.files) == ["centroids", "labels"]
         meta = json.loads((cache / f"block-{BASE}-{v}.json").read_text())
         assert META_KEYS <= set(meta)
+        assert "run_id" not in meta
         assert meta["variant"] == v
         assert meta["backend"] == "gpu"
         assert meta["versions"]["gpu"] == "Fake GPU"
@@ -491,7 +492,9 @@ def test_recall_block_gpu_crash_between_saves_leaves_no_stale_json(
     with pytest.raises(RuntimeError):
         _block_gpu(cache)
     assert not (cache / f"block-{BASE}-{first}.json").exists()
-    assert gpu_recall.check_blockings(cache, [BASE]) == []
+    problems, loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert len(problems) == 1 and "incomplete" in problems[0] and first in problems[0]
+    assert sorted(v for _b, v in loaded) == sorted(set(GPU_VARIANTS) - {first})
 
 
 @pytest.mark.parametrize(
@@ -513,54 +516,120 @@ def test_recall_score_refuses_cached_wrong_backend_or_precision(
     assert variant in capsys.readouterr().err
 
 
-def test_recall_block_gpu_stamps_one_run_id_per_invocation(
-    recall_cpu_run, tmp_path, fake_torch, monkeypatch
-):
-    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
-    _patch_fit(monkeypatch)
-
-    def ids():
-        return {
-            json.loads((cache / f"block-{BASE}-{v}.json").read_text()).get("run_id")
-            for v in GPU_VARIANTS
-        }
-
-    assert _block_gpu(cache) == 0
-    first = ids()
-    assert len(first) == 1 and all(first)
-    assert _block_gpu(cache) == 0
-    second = ids()
-    assert len(second) == 1 and all(second) and second != first
-
-
-def test_recall_score_refuses_mixed_run_ids(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
-                                            capsys):  # fmt: skip
-    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
-    _patch_fit(monkeypatch)
-    assert _block_gpu(cache) == 0
-    js = cache / f"block-{BASE}-core_gpu_fp32.json"
+def _edit_block(cache, variant, mutate):
+    js = cache / f"block-{BASE}-{variant}.json"
     meta = json.loads(js.read_text())
-    meta["run_id"] = "another-run"
+    mutate(meta)
     js.write_text(json.dumps(meta))
+
+
+def _blocked_cache(recall_cpu_run, tmp_path, monkeypatch):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert _block_gpu(cache) == 0
+    return cache
+
+
+@pytest.mark.parametrize("key", ["emeans-rocm", "torch", "gpu"])
+def test_recall_score_refuses_mixed_stacks(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                           capsys, key):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m["versions"].__setitem__(key, "other"))
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 2
+    err = capsys.readouterr().err
+    assert "different stacks" in err
+    assert f"{key}=other" in err
+    assert f"base={BASE} core_gpu_fp32" in err and f"base={BASE} core_gpu_bf16" in err
+    assert "--bases" in err and "block-gpu" in err
+    assert not out.exists()
+
+
+def test_recall_score_refuses_mixed_engines(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                            capsys):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m.__setitem__("engine", "emeans-rocm 9.9.9"))
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    assert "different stacks" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["numpy", "scikit-learn"])
+def test_recall_stack_ignores_versions_outside_the_stack(recall_cpu_run, tmp_path, fake_torch,
+                                                         monkeypatch, key):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_fp32", lambda m: m["versions"].__setitem__(key, "0.0.1"))
+    problems, loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert problems == [] and len(loaded) == len(GPU_VARIANTS)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [("epochs", 6), ("seed", 1), ("unused_threshold", 0.2), ("cluster_size", 40), ("k", 3)],
+)
+def test_recall_score_refuses_other_fit_constants(recall_cpu_run, tmp_path, fake_torch,
+                                                  monkeypatch, capsys, key, value):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    _edit_block(cache, "core_gpu_bf16", lambda m: m.__setitem__(key, value))
     capsys.readouterr()
     assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
     err = capsys.readouterr().err
-    assert "different block-gpu runs" in err
-    assert "block-gpu again" in err
+    assert "core_gpu_bf16" in err and f"{key} {value!r}" in err
 
 
-def test_recall_score_refuses_block_without_run_id(recall_cpu_run, tmp_path, fake_torch,
-                                                   monkeypatch, capsys):  # fmt: skip
-    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
-    _patch_fit(monkeypatch)
-    assert _block_gpu(cache) == 0
-    js = cache / f"block-{BASE}-core_gpu_bf16.json"
-    meta = json.loads(js.read_text())
-    del meta["run_id"]
-    js.write_text(json.dumps(meta))
+def test_recall_legacy_block_without_fit_constants_passes_on_matching_k(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch
+):
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    for v in GPU_VARIANTS:
+        _edit_block(cache, v, lambda m: [m.pop(key) for key in gpu_recall.FIT_CONSTANTS])
+    problems, loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert problems == [] and len(loaded) == len(GPU_VARIANTS)
+    _edit_block(cache, "core_gpu_bf16", lambda m: m.__setitem__("k", m["k"] + 1))
+    problems, _loaded = gpu_recall.check_blockings(cache, [BASE])
+    assert len(problems) == 1 and "core_gpu_bf16" in problems[0] and "k" in problems[0]
+
+
+@pytest.mark.parametrize("gone", ["json", "npz"])
+def test_recall_score_refuses_incomplete_blocking(recall_cpu_run, tmp_path, fake_torch,
+                                                  monkeypatch, capsys, gone):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    (cache / f"block-{BASE}-core_gpu_fp32.{gone}").unlink()
     capsys.readouterr()
-    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
-    assert "no run id" in capsys.readouterr().err
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 2
+    err = capsys.readouterr().err
+    assert "incomplete" in err and "core_gpu_fp32" in err
+    assert not out.exists()
+
+
+def test_recall_score_without_any_blocking_files_is_skipped(recall_cpu_run, tmp_path, fake_torch,
+                                                            monkeypatch, capsys):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    for ext in ("json", "npz"):
+        (cache / f"block-{BASE}-core_gpu_fp32.{ext}").unlink()
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 0
+    assert "core_gpu_fp32: no complete blocking in the cache, skipped" in capsys.readouterr().out
+    assert len(_records(out)) == len(GPU_VARIANTS) - 1
+
+
+def test_recall_score_scores_the_blockings_it_validated(recall_cpu_run, tmp_path, fake_torch,
+                                                        monkeypatch):  # fmt: skip
+    cache = _blocked_cache(recall_cpu_run, tmp_path, monkeypatch)
+    real = gpu_recall.check_blockings
+
+    def check_then_wipe(*a, **k):
+        result = real(*a, **k)
+        for p in cache.glob("block-*"):
+            p.unlink()
+        return result
+
+    monkeypatch.setattr(gpu_recall, "check_blockings", check_then_wipe)
+    out = tmp_path / "score.jsonl"
+    assert gpu_recall.main(_score_args(cache, out)) == 0
+    assert sorted(r["variant"] for r in _records(out)) == sorted(GPU_VARIANTS)
 
 
 def test_recall_block_gpu_needs_corpus(tmp_path, fake_torch, monkeypatch):
@@ -581,22 +650,6 @@ def test_recall_block_gpu_sha_mismatch(recall_cpu_run, tmp_path, fake_torch, mon
     args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
     assert gpu_recall.main(args) == 2
     assert fake_torch.calls == []
-
-
-def test_recall_score_ignores_npz_without_json(recall_cpu_run, tmp_path, fake_torch, monkeypatch):
-    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
-    _patch_fit(monkeypatch)
-    assert (
-        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
-    )
-    (cache / f"block-{BASE}-core_gpu_fp32.json").unlink()
-    out = tmp_path / "score.jsonl"
-    args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
-    assert gpu_recall.main(args) == 0
-    assert sorted(r["variant"] for r in _records(out)) == [
-        "core_gpu_bf16",
-        "core_gpu_bf16_centered",
-    ]
 
 
 def test_recall_score_refuses_blocking_of_another_corpus(recall_cpu_run, tmp_path, fake_torch,
