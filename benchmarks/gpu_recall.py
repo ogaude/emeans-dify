@@ -93,11 +93,18 @@ def _load_corpus_module():
 
 
 def _atomic_write(path: Path, write, mode: str = "wb") -> None:
-    """Write through a temporary name in the same directory, then rename."""
+    """Write through a temporary name in the same directory, flush it to disk, then rename; the
+    temporary file is removed if the write fails."""
     tmp = path.with_name(path.name + ".tmp")
-    with tmp.open(mode) as fh:
-        write(fh)
-    os.replace(tmp, path)
+    try:
+        with tmp.open(mode) as fh:
+            write(fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _save_npz(path: Path, **arrays) -> None:

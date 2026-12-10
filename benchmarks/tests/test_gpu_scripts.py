@@ -246,6 +246,26 @@ def test_append_after_truncated_line_keeps_both_records(tmp_path, mod):
     assert lines == ['{"n": 1}', '{"n": 2, "d"', '{"n": 3}']
 
 
+@pytest.mark.parametrize("mod", [gpu_dedup, gpu_recall])
+def test_atomic_write_syncs_and_cleans_up(tmp_path, mod, monkeypatch):
+    synced = []
+    real_fsync = gpu_dedup.os.fsync
+    monkeypatch.setattr(mod.os, "fsync", lambda fd: synced.append(fd) or real_fsync(fd))
+    path = tmp_path / "f.bin"
+    mod._atomic_write(path, lambda fh: fh.write(b"ok"))
+    assert path.read_bytes() == b"ok"
+    assert len(synced) == 1
+
+    def boom(fh):
+        fh.write(b"partial")
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        mod._atomic_write(path, boom)
+    assert path.read_bytes() == b"ok"
+    assert _names(tmp_path) == ["f.bin"]
+
+
 # --- gpu_recall.py --------------------------------------------------------------------------
 
 
