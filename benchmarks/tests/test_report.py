@@ -132,10 +132,9 @@ def test_render_latency_and_pipeline_tables(tmp_path):
 
 
 def test_unknown_records_are_refused(tmp_path, capsys):
-    recall = {"n": 21500, "variant": "cpu_numpy", "recall": 0.92, "peak_gpu_bytes": None}
     dify = {"kind": "dify_hit_test", "wall_ms": _comp(90.0, 110.0)}
     p = tmp_path / "u.jsonl"
-    p.write_text(json.dumps(recall) + "\n" + json.dumps(dify) + "\n")
+    p.write_text(json.dumps(dify) + "\n")
     out = tmp_path / "R.md"
     readme = tmp_path / "README.md"
     readme.write_text(f"{report.START}\nold\n{report.END}\n")
@@ -175,3 +174,143 @@ def test_resumed_cell_shows_latest_record_only():
     text = report.render_sections([err, ok])
     assert "error (exit1)" not in text
     assert text.count("| 500 | 10 | e-means (CPU) |") == 1
+
+
+def test_labels_and_order():
+    assert report.LABELS["emeans_core_cpu"] == "e-means (emeans-core, CPU)"
+    assert report.LABELS["emeans_core_gpu_bf16c"] == "e-means (emeans-core, GPU, centered BF16)"
+    assert report.LABELS["emeans_core_gpu_fp32"] == "e-means (emeans-core, GPU, FP32)"
+    assert report.LABELS["emeans_cpu"] == "e-means (CPU)"
+    assert report.LABELS["emeans_rocm_bf16c"] == "e-means ROCm (centered BF16)"
+    assert report.ENGINE_ORDER == [
+        "emeans_core_cpu",
+        "lloyd_sklearn",
+        "lloyd_faiss",
+        "emeans_core_gpu_bf16c",
+        "emeans_core_gpu_fp32",
+        "emeans_cpu",
+        "emeans_rocm_bf16c",
+        "emeans_rocm_fp32",
+    ]
+
+
+def _recall(variant, recall=0.9213, **kw):
+    rec = {
+        "n": 21500, "base_rows": 20000, "variant": variant, "k": 430, "recall": recall,
+        "agree": 1.0, "false_drops": 0, "train_s": 0.35, "hybrid_dedup_s": 3.47,
+        "exact_cpu_s": 0.62, "peak_gpu_bytes": None,
+    }  # fmt: skip
+    rec.update(kw)
+    return rec
+
+
+def _dedup_cpu(n, hybrid=None):
+    return {
+        "kind": "dedup_cpu", "n": n, "d": 384, "cpu_exact_s": 0.25, "cpu_drops": 500,
+        "data_sha256": "0" * 64, "hybrid": hybrid,
+        "versions": {"emeans-core": "0.2.5", "emeans-rocm": None, "numpy": "2.5.5"},
+        "machine": {"cpu_model": "X", "cpu_count": 8, "git_sha": "abc"},
+    }  # fmt: skip
+
+
+def _gpu_dedup(versions):
+    return {
+        "n": 20000, "d": 384, "cpu_exact_s": 0.53, "gpu_exact_s": 0.21, "speedup": 2.52,
+        "cpu_drops": 2000, "gpu_drops": 2000, "identical_kept": True,
+        "identical_dropped": True, "differing_rows": 0,
+        "gpu_peak_allocated_bytes": 210_000_000, "gpu_peak_reserved_bytes": 300_000_000,
+        "versions": versions,
+    }  # fmt: skip
+
+
+def test_recall_table():
+    v11 = _recall("core_gpu_bf16_centered", peak_gpu_bytes=1_500_000_000)
+    v10 = _recall("gpu_bf16_centered", recall=0.8)
+    text = report.render_sections([v11, v10])
+    assert (
+        "| 21500 | 430 | e-means (emeans-core, GPU, centered BF16) | 0.921 | 1.000 | 0 | " in text
+    )
+    assert "| 1.50 |" in text
+    assert "| 21500 | 430 | e-means ROCm (centered BF16) | 0.800 |" in text
+    labels = set(report.RECALL_LABELS.values())
+    assert len(labels) == len(report.RECALL_LABELS)
+
+
+def test_dedup_cpu_table():
+    hyb = {"s": 0.5, "k": 400, "neighbours": 16, "cluster_size": 50, "drops": 499,
+           "recall": 0.998, "false_drops": 0}  # fmt: skip
+    text = report.render_sections([_dedup_cpu(100), _dedup_cpu(20000, hyb)])
+    assert "| 384 | 100 | 0.250 | 500 | - | - | - |" in text
+    assert "| 384 | 20000 | 0.250 | 500 | 0.500 | 0.998 | 0 |" in text
+
+
+def test_gpu_dedup_note_by_versions():
+    core = "\n".join(report.render_dedup([_gpu_dedup({"emeans-core": "0.2.5"})]))
+    old = "\n".join(report.render_dedup([_gpu_dedup({"emeans-rocm": "0.2.11"})]))
+    assert "emeans-core" in core
+    assert "emeans-core" not in old
+    assert "`dedup_exact_gpu` and `dedup_exact` are the sidecar's own functions" in old
+
+
+def _write(path, recs):
+    path.write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+    return path
+
+
+def test_v11_and_v10_sections(tmp_path):
+    a = _write(tmp_path / "a.jsonl", [
+        _rec("emeans_core_cpu", 500, "size50", 10, "ok", iterations=5, wall_s_median=0.1,
+             inertia_per_point=0.4,
+             versions={"emeans-core": "0.2.5", "emeans-rocm": None, "faiss-cpu": "1.16.0"}),
+        _dedup_cpu(100),
+    ])  # fmt: skip
+    b = _write(tmp_path / "b.jsonl", [
+        _rec("emeans_cpu", 500, "size50", 10, "ok", iterations=5, wall_s_median=0.2,
+             inertia_per_point=0.4, versions={"faiss-cpu": "1.16.0"}),
+        _recall("cpu_numpy", versions={"emeans-rocm": "0.2.11", "gpu": "G", "hip": "7"}),
+    ])  # fmt: skip
+    x = tmp_path / "x.md"
+    x.write_text("EXTRA-V11 paragraph\n")
+    y = tmp_path / "y.md"
+    y.write_text("EXTRA-V10 paragraph\n")
+    out = tmp_path / "R.md"
+    args = ["--in", str(a), "--extra", str(x), "--v10-in", str(b), "--v10-extra", str(y)]
+    assert report.main([*args, "--out", str(out)]) == 0
+    text = out.read_text()
+    i11 = text.index("## v1.1 results (emeans-core)")
+    i10 = text.index("## v1.0 results (history)")
+    assert i11 < i10
+    v11, v10 = text[i11:i10], text[i10:]
+    assert "e-means (emeans-core, CPU)" in v11 and "e-means (CPU)" not in v11
+    assert "e-means (CPU)" in v10 and "emeans-core, CPU" not in v10
+    assert "EXTRA-V11 paragraph" in v11 and v11.index("EXTRA-V11") > v11.index("| 384 | 100 |")
+    assert "EXTRA-V10 paragraph" in v10 and v10.index("EXTRA-V10") > v10.index("| 21500 |")
+    first = v10.split("\n\n")[1]
+    assert "v1.0 code" in first and "NumpyEmeans" in first and "emeans-rocm 0.2.11" in first
+    assert "no longer" in first
+    assert v11.count("### Run details") == 1 and v10.count("### Run details") == 1
+    assert "None" not in text
+    assert "emeans-core 0.2.5" in v11
+    assert "emeans-rocm 0.2.11" in v10
+    for line in text.splitlines():
+        if "k-means" in line.lower():
+            assert "lloyd" in line.lower()
+
+
+def test_readme_gets_v11_only(tmp_path):
+    a = _write(tmp_path / "a.jsonl", [_dedup_cpu(100)])
+    b = _write(tmp_path / "b.jsonl", [_recall("cpu_numpy")])
+    readme = tmp_path / "README.md"
+    readme.write_text(f"{report.START}\nold\n{report.END}\n")
+    assert report.main(["--in", str(a), "--v10-in", str(b), "--readme", str(readme)]) == 0
+    text = readme.read_text()
+    assert "| 384 | 100 |" in text
+    assert "21500" not in text and "v1.0" not in text
+
+
+def test_v10_dify_record_refused(tmp_path):
+    a = _write(tmp_path / "a.jsonl", [_dedup_cpu(100)])
+    b = _write(tmp_path / "b.jsonl", [{"kind": "dify_hit_test", "wall_ms": _comp(1.0, 2.0)}])
+    out = tmp_path / "R.md"
+    assert report.main(["--in", str(a), "--v10-in", str(b), "--out", str(out)]) == 2
+    assert not out.exists()

@@ -1,27 +1,47 @@
-"""Sidecar exact dedup timing: `dedup_exact_gpu` against CPU `dedup_exact`.
+"""Sidecar exact dedup timing on emeans-core: GPU `dedup_exact_gpu_report` against CPU `dedup_exact`.
 
-Runs under a ROCm interpreter (torch + emeans-rocm + emeans-server installed). The data is a
-seeded clustered unit-norm corpus with injected near-duplicates (cosine 0.97, about 10 % of the
-rows). For each (n, d) it times both implementations (median of 3 after an untimed warm-up, one
-run at n >= 200000), compares the kept list and the dropped map, and records the GPU memory peak.
-One JSON line per (n, d) is appended to the output file. The GPU must be idle.
+The work is split in two processes so the GPU process holds the GPU only for GPU work:
+
+- `--side cpu` (a CPU-only interpreter, e.g. emeans-server/.venv; no GPU go needed): for each
+  (n, d) it builds the data, saves it to `<cache>/data-<n>-<d>.npy` (its sha256 goes into the
+  record), times the sidecar's CPU `dedup_exact`, saves the decisions to
+  `<cache>/decisions-<n>-<d>.npz` (`kept`, `dropped`, `rep`, `sim`) and, from `--hybrid-min-n`
+  rows on, times the sidecar's `cluster` plus `dedup_hybrid` (recall against exact). One
+  `kind: "dedup_cpu"` record per (n, d).
+- `--side gpu --cpu-ref FILE` (a ROCm interpreter; the GPU must be idle, run
+  scripts/gpu_idle_check.sh first): checks every requested (n, d) has a CPU record, a data file
+  whose sha256 matches and a decision file before torch is imported, then times
+  `dedup_exact_gpu_report` on the cached data and compares it with the cached CPU decisions.
+
+Both sides run the sidecar's own functions, which run on emeans-core (its GPU path drives
+emeans-rocm on AMD). The data is a seeded clustered unit-norm corpus with injected
+near-duplicates (cosine 0.97, about 10 % of the rows). Timings are the median of 3 after an
+untimed warm-up, one run at n >= 200000 (hybrid: one run at n >= 100000). Every cache file is
+written to a temporary name and renamed, so a present file is complete.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import statistics
+import sys
 import time
-from importlib import metadata
 from pathlib import Path
 
 import numpy as np
+
+import machine
 
 THRESHOLD = 0.95
 SIZES = (100, 500, 1000, 2000, 5000, 20000, 50000, 100000, 200000)
 DIMS = (384, 768)
 SEED = 7
+NEIGHBOURS = 16
+CLUSTER_SIZE = 50
+HYBRID_MIN_N = 5000
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -53,83 +73,258 @@ def _median_time(fn, reps: int) -> tuple[float, object]:
     return statistics.median(times), out
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _atomic_write(path: Path, write) -> None:
+    """Write through a temporary name in the same directory, then rename."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("wb") as fh:
+        write(fh)
+    os.replace(tmp, path)
+
+
+def data_path(cache: Path, n: int, d: int) -> Path:
+    return cache / f"data-{n}-{d}.npy"
+
+
+def decisions_path(cache: Path, n: int, d: int) -> Path:
+    return cache / f"decisions-{n}-{d}.npz"
+
+
+def _save_decisions(path: Path, kept, dropped: dict) -> None:
+    order = sorted(dropped)
+    arrays = {
+        "kept": np.asarray(kept, dtype=np.int64),
+        "dropped": np.asarray(order, dtype=np.int64),
+        "rep": np.asarray([dropped[j][0] for j in order], dtype=np.int64),
+        "sim": np.asarray([dropped[j][1] for j in order], dtype=np.float64),
+    }
+    _atomic_write(path, lambda fh: np.savez(fh, **arrays))
+
+
+def _load_decisions(path: Path) -> tuple[list[int], dict[int, tuple[int, float]]]:
+    z = np.load(path)
+    dropped = {
+        int(j): (int(r), float(s)) for j, r, s in zip(z["dropped"], z["rep"], z["sim"], strict=True)
+    }
+    return [int(i) for i in z["kept"]], dropped
+
+
+def _false_drops(x: np.ndarray, dropped: dict) -> int:
+    x64 = x.astype(np.float64)
+    return sum(1 for j, (r, _s) in dropped.items() if float(x64[j] @ x64[r]) < THRESHOLD - 1e-6)
+
+
+def _grid(args) -> list[tuple[int, int]]:
+    return [
+        (n, d)
+        for d in (int(v) for v in args.dims.split(","))
+        for n in (int(v) for v in args.sizes.split(","))
+    ]
+
+
+def _append(out: Path, rec: dict) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("a") as fh:
+        fh.write(json.dumps(rec) + "\n")
+
+
+def run_cpu(args) -> int:
+    from emeans_server.core.cluster import cluster
+    from emeans_server.core.dedup import dedup_exact, dedup_hybrid
+
+    cache = Path(args.cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    out = Path(args.out)
+    info, vers = machine.machine_info(), machine.versions()
+    for n, d in _grid(args):
+        x = make_data(n, d)
+        dpath = data_path(cache, n, d)
+        _atomic_write(dpath, lambda fh, x=x: np.save(fh, x))
+        reps = 1 if n >= 200_000 else 3
+        if n < 200_000:
+            dedup_exact(x[: min(n, 500)], THRESHOLD)
+        cpu_s, (kept, dropped) = _median_time(lambda x=x: dedup_exact(x, THRESHOLD), reps)
+        _save_decisions(decisions_path(cache, n, d), kept, dropped)
+        hybrid = None
+        if n >= args.hybrid_min_n:
+            k = -(-n // CLUSTER_SIZE)
+            h_reps = 1 if n >= 100_000 else 3
+
+            def _hybrid(x=x, k=k):
+                t0 = time.perf_counter()
+                res = cluster(x, k)
+                t1 = time.perf_counter()
+                hd = dedup_hybrid(x, THRESHOLD, res.labels, res.centroids, NEIGHBOURS)[1]
+                return t1 - t0, time.perf_counter() - t1, hd
+
+            hyb_s, (cl_s, dd_s, hd) = _median_time(_hybrid, h_reps)
+            hybrid = {
+                "s": hyb_s,
+                "cluster_s": cl_s,
+                "dedup_s": dd_s,
+                "repeats": h_reps,
+                "k": k,
+                "neighbours": NEIGHBOURS,
+                "cluster_size": CLUSTER_SIZE,
+                "drops": len(hd),
+                "recall": len(set(hd) & set(dropped)) / max(1, len(dropped)),
+                "false_drops": _false_drops(x, hd),
+            }
+        rec = {
+            "kind": "dedup_cpu",
+            "n": n,
+            "d": d,
+            "threshold": THRESHOLD,
+            "data": {"seed": SEED, "dup_fraction": 0.1, "dup_cosine": 0.97},
+            "data_sha256": sha256_file(dpath),
+            "cpu_exact_s": cpu_s,
+            "repeats": reps,
+            "cpu_drops": len(dropped),
+            "hybrid": hybrid,
+            "machine": info,
+            "versions": vers,
+        }
+        _append(out, rec)
+        hyb = f" hybrid {hybrid['s']:.3f}s recall {hybrid['recall']:.4f}" if hybrid else ""
+        print(f"n={n} d={d}: cpu exact {cpu_s:.3f}s drops {len(dropped)}{hyb}", flush=True)
+    return 0
+
+
+def _cpu_refs(path: Path) -> dict[tuple[int, int], dict]:
+    refs: dict[tuple[int, int], dict] = {}
+    for line in path.read_text().splitlines():
+        if line.strip():
+            r = json.loads(line)
+            if r.get("kind") == "dedup_cpu":
+                refs[(r["n"], r["d"])] = r  # the last record of a cell wins
+    return refs
+
+
+def check_gpu_inputs(args) -> tuple[dict, list[str]]:
+    """CPU records and cache files for every requested cell; the problems found, if any."""
+    cache, ref = Path(args.cache), Path(args.cpu_ref)
+    if not ref.is_file():
+        return {}, [f"CPU records {ref} not found"]
+    refs = _cpu_refs(ref)
+    problems = []
+    for n, d in _grid(args):
+        r = refs.get((n, d))
+        if r is None:
+            problems.append(f"n={n} d={d}: no dedup_cpu record in {ref}")
+            continue
+        dpath, cpath = data_path(cache, n, d), decisions_path(cache, n, d)
+        if not dpath.is_file():
+            problems.append(f"n={n} d={d}: {dpath} missing")
+        elif sha256_file(dpath) != r.get("data_sha256"):
+            problems.append(f"n={n} d={d}: {dpath} sha256 differs from the CPU record")
+        if not cpath.is_file():
+            problems.append(f"n={n} d={d}: {cpath} missing")
+    return refs, problems
+
+
+def run_gpu(args) -> int:
+    refs, problems = check_gpu_inputs(args)
+    if problems:
+        for p in problems:
+            print(f"error: {p}", file=sys.stderr)
+        print("error: run --side cpu first; the GPU was not touched", file=sys.stderr)
+        return 2
+
+    import torch
+    from emeans_server.core.gpu import dedup_exact_gpu_report
+
+    cache, out = Path(args.cache), Path(args.out)
+    vers = {
+        **machine.versions(),
+        "hip": torch.version.hip,
+        "gpu": torch.cuda.get_device_name(0),
+    }
+    info = machine.machine_info()
+    dedup_exact_gpu_report(make_data(2000, 384), THRESHOLD)
+    for n, d in _grid(args):
+        ref = refs[(n, d)]
+        x = np.load(data_path(cache, n, d))
+        ck, cd = _load_decisions(decisions_path(cache, n, d))
+        reps = 1 if n >= 200_000 else 3
+        devices: set[str] = set()
+
+        def _gpu(x=x, devices=devices):
+            kept, dropped, inf = dedup_exact_gpu_report(x, THRESHOLD)
+            devices.add(str(inf.get("check_device")))
+            return kept, dropped
+
+        torch.cuda.reset_peak_memory_stats()
+        _gpu()
+        torch.cuda.reset_peak_memory_stats()
+        gpu_s, (gk, gd) = _median_time(_gpu, reps)
+        alloc = int(torch.cuda.max_memory_allocated())
+        reserved = int(torch.cuda.max_memory_reserved())
+        same_kept = ck == gk
+        same_dropped = cd.keys() == gd.keys() and all(cd[j][0] == gd[j][0] for j in cd if j in gd)
+        differing = sorted(
+            (set(cd) ^ set(gd)) | {j for j in cd if j in gd and cd[j][0] != gd[j][0]}
+        )
+        x64 = x.astype(np.float64)
+        dist = [
+            min(abs(float(x64[j] @ x64[cd[j][0] if j in cd else gd[j][0]]) - THRESHOLD), 1.0)
+            for j in differing
+        ]
+        cpu_s = ref["cpu_exact_s"]
+        rec = {
+            "n": n,
+            "d": d,
+            "threshold": THRESHOLD,
+            "data": {"seed": SEED, "dup_fraction": 0.1, "dup_cosine": 0.97},
+            "cpu_exact_s": cpu_s,
+            "gpu_exact_s": gpu_s,
+            "speedup": cpu_s / gpu_s if gpu_s > 0 else None,
+            "repeats": reps,
+            "cpu_drops": ref["cpu_drops"],
+            "gpu_drops": len(gd),
+            "identical_kept": same_kept,
+            "identical_dropped": same_dropped,
+            "differing_rows": len(differing),
+            "max_distance_to_cut": max(dist) if dist else None,
+            "min_distance_to_cut": min(dist) if dist else None,
+            "gpu_peak_allocated_bytes": alloc,
+            "gpu_peak_reserved_bytes": reserved,
+            "check_devices": sorted(devices),
+            "cpu_from": args.cpu_ref,
+            "data_sha256": ref["data_sha256"],
+            "machine": info,
+            "versions": vers,
+        }
+        _append(out, rec)
+        print(
+            f"n={n} d={d}: cpu {cpu_s:.3f}s gpu {gpu_s:.3f}s drops {len(cd)}/{len(gd)} "
+            f"same={same_kept and same_dropped} diff={len(differing)} check={sorted(devices)}",
+            flush=True,
+        )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--side", choices=["cpu", "gpu"], required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--sizes", default=",".join(str(s) for s in SIZES))
     p.add_argument("--dims", default=",".join(str(d) for d in DIMS))
+    p.add_argument("--cache", default=".cache/gpu_dedup")
+    p.add_argument("--hybrid-min-n", type=int, default=HYBRID_MIN_N)
+    p.add_argument("--cpu-ref", default=None, help="dedup_cpu records (required with --side gpu)")
     args = p.parse_args(argv)
-
-    import torch
-    from emeans_server.core.dedup import dedup_exact
-    from emeans_server.core.gpu import dedup_exact_gpu
-
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    env = {
-        "torch": torch.__version__,
-        "hip": torch.version.hip,
-        "gpu": torch.cuda.get_device_name(0),
-        "emeans-rocm": metadata.version("emeans-rocm"),
-        "numpy": metadata.version("numpy"),
-    }
-    warm = make_data(2000, 384)
-    dedup_exact_gpu(warm, THRESHOLD)
-    for d in (int(v) for v in args.dims.split(",")):
-        for n in (int(v) for v in args.sizes.split(",")):
-            x = make_data(n, d)
-            reps = 1 if n >= 200_000 else 3
-            if n < 200_000:
-                dedup_exact(x[: min(n, 500)], THRESHOLD)
-            cpu_s, (ck, cd) = _median_time(lambda x=x: dedup_exact(x, THRESHOLD), reps)
-            torch.cuda.reset_peak_memory_stats()
-            dedup_exact_gpu(x, THRESHOLD)
-            torch.cuda.reset_peak_memory_stats()
-            gpu_s, (gk, gd) = _median_time(lambda x=x: dedup_exact_gpu(x, THRESHOLD), reps)
-            alloc = int(torch.cuda.max_memory_allocated())
-            reserved = int(torch.cuda.max_memory_reserved())
-            same_kept = ck == gk
-            same_dropped = cd.keys() == gd.keys() and all(
-                cd[j][0] == gd[j][0] for j in cd if j in gd
-            )
-            differing = sorted(
-                (set(cd) ^ set(gd)) | {j for j in cd if j in gd and cd[j][0] != gd[j][0]}
-            )
-            dist = [
-                min(
-                    abs(float(x[j] @ x[cd[j][0]] if j in cd else x[j] @ x[gd[j][0]]) - THRESHOLD),
-                    1.0,
-                )
-                for j in differing
-            ]
-            rec = {
-                "n": n,
-                "d": d,
-                "threshold": THRESHOLD,
-                "data": {"seed": SEED, "dup_fraction": 0.1, "dup_cosine": 0.97},
-                "cpu_exact_s": cpu_s,
-                "gpu_exact_s": gpu_s,
-                "speedup": cpu_s / gpu_s if gpu_s > 0 else None,
-                "repeats": reps,
-                "cpu_drops": len(cd),
-                "gpu_drops": len(gd),
-                "identical_kept": same_kept,
-                "identical_dropped": same_dropped,
-                "differing_rows": len(differing),
-                "max_distance_to_cut": max(dist) if dist else None,
-                "min_distance_to_cut": min(dist) if dist else None,
-                "gpu_peak_allocated_bytes": alloc,
-                "gpu_peak_reserved_bytes": reserved,
-                "versions": env,
-            }
-            with out.open("a") as fh:
-                fh.write(json.dumps(rec) + "\n")
-            print(
-                f"n={n} d={d}: cpu {cpu_s:.3f}s gpu {gpu_s:.3f}s drops {len(cd)}/{len(gd)} "
-                f"same={same_kept and same_dropped} diff={len(differing)}",
-                flush=True,
-            )
-    return 0
+    if args.side == "cpu":
+        return run_cpu(args)
+    if not args.cpu_ref:
+        p.error("--side gpu needs --cpu-ref")
+    return run_gpu(args)
 
 
 if __name__ == "__main__":

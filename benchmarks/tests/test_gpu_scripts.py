@@ -1,0 +1,343 @@
+"""CPU-only tests of gpu_dedup.py and gpu_recall.py: torch is a fake module that records calls."""
+
+import json
+import sys
+import types
+
+import numpy as np
+import pytest
+
+import gpu_dedup
+import gpu_recall
+
+# make_low_contrast needs at least 15 blocking clusters (it picks among the 3rd to 13th nearest
+# other clusters), so the smallest corpus that generates is about 750 rows at cluster size 50.
+BASE = 1000
+
+
+class FakeTorch(types.ModuleType):
+    """A torch stand-in: every cuda call is recorded, nothing touches a device."""
+
+    def __init__(self):
+        super().__init__("torch")
+        self.calls: list[str] = []
+        self.__version__ = "0.0.0-fake"
+        self.version = types.SimpleNamespace(hip="7.0.0-fake")
+        rec = self.calls
+
+        def _f(name, value=None):
+            def call(*a, **k):
+                rec.append(name)
+                return value
+
+            return call
+
+        self.cuda = types.SimpleNamespace(
+            is_available=_f("is_available", True),
+            synchronize=_f("synchronize"),
+            reset_peak_memory_stats=_f("reset_peak_memory_stats"),
+            max_memory_allocated=_f("max_memory_allocated", 111),
+            max_memory_reserved=_f("max_memory_reserved", 222),
+            empty_cache=_f("empty_cache"),
+            get_device_name=_f("get_device_name", "Fake GPU"),
+        )
+
+
+@pytest.fixture
+def fake_torch(monkeypatch):
+    torch = FakeTorch()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    return torch
+
+
+def _records(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def _names(path):
+    return sorted(p.name for p in path.iterdir())
+
+
+# --- gpu_dedup.py ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def dedup_cpu_run(tmp_path):
+    cache = tmp_path / "cache"
+    out = tmp_path / "dedup_cpu.jsonl"
+    args = ["--side", "cpu", "--sizes", "200,600", "--dims", "16", "--hybrid-min-n", "500"]
+    assert gpu_dedup.main([*args, "--cache", str(cache), "--out", str(out)]) == 0
+    return cache, out
+
+
+def test_dedup_cpu_side_records_and_cache(dedup_cpu_run):
+    cache, out = dedup_cpu_run
+    recs = _records(out)
+    assert [(r["n"], r["d"]) for r in recs] == [(200, 16), (600, 16)]
+    for r in recs:
+        assert r["kind"] == "dedup_cpu"
+        assert r["cpu_exact_s"] > 0
+        assert r["cpu_drops"] > 0
+        assert len(r["data_sha256"]) == 64
+        assert r["versions"]["emeans-core"]
+        assert "machine" in r
+    assert recs[0]["hybrid"] is None
+    hyb = recs[1]["hybrid"]
+    assert hyb["s"] > 0
+    assert hyb["k"] == 12
+    assert hyb["neighbours"] == 16
+    assert hyb["cluster_size"] == 50
+    assert hyb["drops"] > 0
+    assert 0.0 <= hyb["recall"] <= 1.0
+    assert hyb["false_drops"] == 0
+    assert _names(cache) == [
+        "data-200-16.npy",
+        "data-600-16.npy",
+        "decisions-200-16.npz",
+        "decisions-600-16.npz",
+    ]
+    dec = np.load(cache / "decisions-600-16.npz")
+    assert sorted(dec.files) == ["dropped", "kept", "rep", "sim"]
+    assert len(dec["dropped"]) == recs[1]["cpu_drops"]
+
+
+def _patch_gpu_report(monkeypatch, check_device="gpu"):
+    from emeans_server.core import gpu
+    from emeans_server.core.dedup import dedup_exact
+
+    def fake(x, threshold, block=1024, *, vram_fraction=0.5):
+        kept, dropped = dedup_exact(x, threshold, block)
+        return kept, dropped, {"check_device": check_device, "check_fallback_code": None}
+
+    monkeypatch.setattr(gpu, "dedup_exact_gpu_report", fake)
+
+
+def test_dedup_gpu_side_compares_with_cpu_decisions(dedup_cpu_run, tmp_path, fake_torch,
+                                                    monkeypatch):  # fmt: skip
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    out = tmp_path / "gpu_dedup.jsonl"
+    args = ["--side", "gpu", "--sizes", "200,600", "--dims", "16", "--cpu-ref", str(cpu_out)]
+    assert gpu_dedup.main([*args, "--cache", str(cache), "--out", str(out)]) == 0
+    cpu = {(r["n"], r["d"]): r for r in _records(cpu_out)}
+    recs = _records(out)
+    assert len(recs) == 2
+    for r in recs:
+        c = cpu[(r["n"], r["d"])]
+        assert r["identical_kept"] is True
+        assert r["identical_dropped"] is True
+        assert r["differing_rows"] == 0
+        assert r["cpu_exact_s"] == c["cpu_exact_s"]
+        assert r["cpu_drops"] == c["cpu_drops"] == r["gpu_drops"]
+        assert r["cpu_from"] == str(cpu_out)
+        assert r["check_devices"] == ["gpu"]
+        assert r["gpu_peak_allocated_bytes"] == 111
+        assert r["gpu_peak_reserved_bytes"] == 222
+        assert r["versions"]["gpu"] == "Fake GPU"
+        assert r["versions"]["hip"] == "7.0.0-fake"
+        assert "gpu_exact_s" in r and "speedup" in r
+    assert "reset_peak_memory_stats" in fake_torch.calls
+
+
+def _gpu_args(cpu_out, cache, out):
+    return ["--side", "gpu", "--sizes", "200,600", "--dims", "16", "--cpu-ref", str(cpu_out),
+            "--cache", str(cache), "--out", str(out)]  # fmt: skip
+
+
+def test_dedup_gpu_side_missing_record(dedup_cpu_run, tmp_path, fake_torch, monkeypatch):
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    lines = cpu_out.read_text().splitlines()
+    cpu_out.write_text(lines[0] + "\n")
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 2
+    assert fake_torch.calls == []
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("name", ["data-600-16.npy", "decisions-200-16.npz"])
+def test_dedup_gpu_side_missing_cache_file(dedup_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                           name):  # fmt: skip
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    (cache / name).unlink()
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 2
+    assert fake_torch.calls == []
+    assert not out.exists()
+
+
+def test_dedup_gpu_side_sha_mismatch(dedup_cpu_run, tmp_path, fake_torch, monkeypatch, capsys):
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch)
+    x = np.load(cache / "data-200-16.npy")
+    x[0, 0] += 1.0
+    np.save(cache / "data-200-16.npy", x)
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 2
+    assert "sha256" in capsys.readouterr().err
+    assert fake_torch.calls == []
+    assert not out.exists()
+
+
+# --- gpu_recall.py --------------------------------------------------------------------------
+
+
+GPU_VARIANTS = ("core_gpu_bf16", "core_gpu_bf16_centered", "core_gpu_fp32")
+META_KEYS = {
+    "variant", "precision", "train_s", "wall_s", "peak_allocated_bytes", "peak_reserved_bytes",
+    "rung", "backend", "backend_detail", "engine", "emeans_rocm_version",
+    "memory_estimate_bytes", "versions",
+}  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def recall_cpu_run(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("recall")
+    cache = tmp / "cache"
+    out = tmp / "recall.jsonl"
+    args = ["--stage", "cpu", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 0
+    return cache, out
+
+
+def _copy_cache(src, dst):
+    dst.mkdir()
+    for p in src.iterdir():
+        (dst / p.name).write_bytes(p.read_bytes())
+    return dst
+
+
+def test_recall_cpu_stage(recall_cpu_run):
+    cache, out = recall_cpu_run
+    recs = _records(out)
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["variant"] == "core_cpu"
+    assert r["stage"] == "cpu"
+    assert r["base_rows"] == BASE
+    assert 0.0 <= r["recall"] <= 1.0
+    assert r["false_drops"] == 0
+    assert r["peak_gpu_bytes"] is None
+    assert r["versions"]["emeans-core"]
+    assert _names(cache) == [f"corpus-{BASE}.json", f"corpus-{BASE}.npz", f"exact-{BASE}.npz"]
+    meta = json.loads((cache / f"corpus-{BASE}.json").read_text())
+    for key in ("n", "n_pairs", "sha256", "gen_s", "exact_s", "drops", "versions"):
+        assert key in meta
+    assert meta["drops"] == r["exact_drops"]
+
+
+def _patch_fit(monkeypatch, *, backend="gpu", precision=None):
+    import emeans_core
+
+    real = emeans_core.fit
+
+    def fake_fit(x, k, **kw):
+        res = real(x, k, spherical=True, device="cpu", init="sample", nepochs=kw["nepochs"],
+                   seed=kw["seed"], unused_threshold=kw["unused_threshold"])  # fmt: skip
+        assert kw["device"] == "gpu" and kw["cpu_fallback"] is False
+        return types.SimpleNamespace(
+            labels=res.labels,
+            centroids=res.centroids,
+            scores=res.scores,
+            backend=backend,
+            precision=precision or kw["precision"],
+            info={
+                "train_ns": 2_000_000,
+                "rung": "rocm-triton",
+                "backend_detail": "gpu-triton",
+                "engine": "emeans-rocm 0.0.0",
+                "emeans_rocm_version": "0.0.0",
+                "memory_estimate_bytes": 456,
+            },
+        )
+
+    monkeypatch.setattr(emeans_core, "fit", fake_fit)
+
+
+def test_recall_block_gpu_then_score(recall_cpu_run, tmp_path, fake_torch, monkeypatch):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert (
+        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
+    )
+    expected = sorted(
+        [f"corpus-{BASE}.json", f"corpus-{BASE}.npz", f"exact-{BASE}.npz"]
+        + [f"block-{BASE}-{v}.{ext}" for v in GPU_VARIANTS for ext in ("json", "npz")]
+    )
+    assert _names(cache) == expected
+    for v in GPU_VARIANTS:
+        z = np.load(cache / f"block-{BASE}-{v}.npz")
+        assert sorted(z.files) == ["centroids", "labels"]
+        meta = json.loads((cache / f"block-{BASE}-{v}.json").read_text())
+        assert META_KEYS <= set(meta)
+        assert meta["variant"] == v
+        assert meta["backend"] == "gpu"
+        assert meta["versions"]["gpu"] == "Fake GPU"
+    precisions = {
+        json.loads((cache / f"block-{BASE}-{v}.json").read_text())["precision"]
+        for v in GPU_VARIANTS
+    }
+    assert precisions == {"bf16", "bf16-centered", "fp32"}
+    assert "empty_cache" in fake_torch.calls
+
+    out = tmp_path / "score.jsonl"
+    args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 0
+    recs = _records(out)
+    assert sorted(r["variant"] for r in recs) == sorted(GPU_VARIANTS)
+    for r in recs:
+        assert r["stage"] == "score"
+        assert r["versions"]["gpu"] == "Fake GPU"
+        assert r["score_versions"]["emeans-core"]
+        assert "gpu" not in r["score_versions"]
+        assert 0.0 <= r["recall"] <= 1.0
+        assert r["false_drops"] == 0
+        assert r["train_s"] == pytest.approx(2e-3)
+        assert r["peak_gpu_bytes"] == 111
+
+
+@pytest.mark.parametrize("kw", [{"backend": "cpu"}, {"precision": "fp16"}])
+def test_recall_block_gpu_refuses_fallback(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                           kw):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch, **kw)
+    args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
+    assert gpu_recall.main(args) == 3
+    assert not list(cache.glob("block-*"))
+
+
+def test_recall_block_gpu_needs_corpus(tmp_path, fake_torch, monkeypatch):
+    _patch_fit(monkeypatch)
+    cache = tmp_path / "empty"
+    cache.mkdir()
+    args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
+    assert gpu_recall.main(args) == 2
+    assert fake_torch.calls == []
+
+
+def test_recall_block_gpu_sha_mismatch(recall_cpu_run, tmp_path, fake_torch, monkeypatch):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    z = dict(np.load(cache / f"corpus-{BASE}.npz"))
+    z["x"][0, 0] += 1.0
+    np.savez(cache / f"corpus-{BASE}.npz", **z)
+    args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
+    assert gpu_recall.main(args) == 2
+    assert fake_torch.calls == []
+
+
+def test_recall_score_ignores_npz_without_json(recall_cpu_run, tmp_path, fake_torch, monkeypatch):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert (
+        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
+    )
+    (cache / f"block-{BASE}-core_gpu_fp32.json").unlink()
+    out = tmp_path / "score.jsonl"
+    args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 0
+    assert sorted(r["variant"] for r in _records(out)) == [
+        "core_gpu_bf16",
+        "core_gpu_bf16_centered",
+    ]

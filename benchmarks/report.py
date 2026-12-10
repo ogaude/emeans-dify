@@ -9,13 +9,36 @@ import sys
 from pathlib import Path
 
 LABELS = {
-    "emeans_cpu": "e-means (CPU)",
+    "emeans_core_cpu": "e-means (emeans-core, CPU)",
     "lloyd_sklearn": "Lloyd's (scikit-learn)",
     "lloyd_faiss": "Lloyd's (faiss)",
+    "emeans_core_gpu_bf16c": "e-means (emeans-core, GPU, centered BF16)",
+    "emeans_core_gpu_fp32": "e-means (emeans-core, GPU, FP32)",
+    # v1.0 engine keys (faiss NumpyEmeans on the CPU, emeans-rocm called directly on the GPU).
+    "emeans_cpu": "e-means (CPU)",
     "emeans_rocm_bf16c": "e-means ROCm (centered BF16)",
     "emeans_rocm_fp32": "e-means ROCm (FP32)",
 }
 ENGINE_ORDER = list(LABELS)
+# gpu_recall.py blocking variants: v1.1 (emeans-core) first, then v1.0.
+RECALL_LABELS = {
+    "core_cpu": "e-means (emeans-core, CPU)",
+    "core_gpu_bf16": "e-means (emeans-core, GPU, BF16)",
+    "core_gpu_bf16_centered": "e-means (emeans-core, GPU, centered BF16)",
+    "core_gpu_fp32": "e-means (emeans-core, GPU, FP32)",
+    "cpu_numpy": "e-means (faiss NumpyEmeans, CPU)",
+    "gpu_bf16_default": "e-means ROCm (BF16)",
+    "gpu_bf16_centered": "e-means ROCm (centered BF16)",
+    "gpu_fp32": "e-means ROCm (FP32)",
+}
+RECALL_ORDER = list(RECALL_LABELS)
+V11_HEADING = "## v1.1 results (emeans-core)"
+V10_HEADING = "## v1.0 results (history)"
+V10_INTRO = (
+    "These rows were measured with the v1.0 code: faiss `NumpyEmeans` on the CPU and "
+    "emeans-rocm 0.2.11 called directly on the GPU. The sidecar no longer runs that code; the "
+    "rows are kept as history and are not comparable cell for cell with the v1.1 rows."
+)
 REGIME_TITLES = {
     "size50": "Cluster count k = ceil(N / 50)",
     "fixed100": "Cluster count k = 100",
@@ -45,6 +68,14 @@ def _is_pipeline(rec: dict) -> bool:
     return "endpoint" in rec and "ms" in rec
 
 
+def _is_recall(rec: dict) -> bool:
+    return "variant" in rec and "recall" in rec
+
+
+def _is_dedup_cpu(rec: dict) -> bool:
+    return rec.get("kind") == "dedup_cpu"
+
+
 def _is_clustering(rec: dict) -> bool:
     # Positive match: a run.py grid cell. Anything else (for example gpu_recall.py or
     # latency_dify.py records) is not clustering and must not be rendered as such.
@@ -56,7 +87,14 @@ def unknown_records(recs: list[dict]) -> list[int]:
     return [
         i
         for i, r in enumerate(recs)
-        if not (_is_dedup(r) or _is_rerank(r) or _is_pipeline(r) or _is_clustering(r))
+        if not (
+            _is_dedup(r)
+            or _is_rerank(r)
+            or _is_pipeline(r)
+            or _is_clustering(r)
+            or _is_recall(r)
+            or _is_dedup_cpu(r)
+        )
     ]
 
 
@@ -190,15 +228,27 @@ def _speedup(v) -> str:
     return f"{v:.2f}x" if v is not None else "-"
 
 
+def _on_core(recs: list[dict]) -> bool:
+    return bool(recs) and all((r.get("versions") or {}).get("emeans-core") for r in recs)
+
+
 def render_dedup(recs: list[dict]) -> list[str]:
     """Table of sidecar GPU exact dedup against CPU exact dedup, one row per (d, n)."""
+    if _on_core(recs):
+        note = (
+            "`dedup_exact_gpu_report` and `dedup_exact` are the sidecar's own functions; both run "
+            "on emeans-core (GPU and CPU paths). The CPU side ran in a separate CPU-only process "
+            "on the same cached data."
+        )
+    else:
+        note = "`dedup_exact_gpu` and `dedup_exact` are the sidecar's own functions."
     out = [
         "### GPU exact dedup against CPU exact dedup",
         "",
         (
             "Clustered unit rows with about 10 % near-duplicates at cosine 0.97 (seeded), "
             "threshold 0.95. Median of 3 runs after an untimed warm-up, one run at n = 200000. "
-            "`dedup_exact_gpu` and `dedup_exact` are the sidecar's own functions."
+            + note
         ),
         "",
         (
@@ -221,6 +271,66 @@ def render_dedup(recs: list[dict]) -> list[str]:
     return [*out, ""]
 
 
+def _f3(v) -> str:
+    return f"{v:.3f}" if v is not None else "-"
+
+
+def render_recall(recs: list[dict]) -> list[str]:
+    """Hybrid dedup recall per blocking variant, one row per (rows, variant)."""
+    out = [
+        "### Hybrid dedup recall on the low-contrast corpus",
+        "",
+        (
+            "Low-contrast corpus (a tight cone with near-duplicate pairs placed across cluster "
+            "borders), threshold 0.95, cluster size 50, 16 neighbour clusters. Recall is the "
+            "share of exact drops that hybrid dedup also finds; agree is the share of blocking "
+            "labels equal to an FP32 argmax over the blocking's own centroids. Train s is the "
+            "blocking fit, hybrid s the hybrid dedup, exact s the CPU exact dedup."
+        ),
+        "",
+        (
+            "| Rows | k | Blocking | Recall | Agree | False drops | Train s | Hybrid s | Exact s "
+            "| Peak GB |"
+        ),
+        "|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    def order(r):
+        v = r["variant"]
+        return (r["n"], RECALL_ORDER.index(v) if v in RECALL_ORDER else 99, v)
+
+    for r in sorted(recs, key=order):
+        label = RECALL_LABELS.get(r["variant"], r["variant"])
+        out.append(
+            f"| {r['n']} | {r.get('k', '-')} | {label} | {r['recall']:.3f} | "
+            f"{_f3(r.get('agree'))} | {r.get('false_drops', '-')} | {_f3(r.get('train_s'))} | "
+            f"{_f3(r.get('hybrid_dedup_s'))} | {_f3(r.get('exact_cpu_s'))} | "
+            f"{_gb(r.get('peak_gpu_bytes'))} |"
+        )
+    return [*out, ""]
+
+
+def render_dedup_cpu(recs: list[dict]) -> list[str]:
+    """CPU exact dedup, and hybrid dedup where it ran, one row per (d, n)."""
+    out = [
+        "### CPU exact and hybrid dedup",
+        "",
+        (
+            "Same data as the GPU dedup table, threshold 0.95, the sidecar's CPU functions on "
+            "emeans-core. Hybrid s covers the blocking fit (cluster size 50) plus hybrid dedup "
+            "with 16 neighbour clusters; hybrid recall is the share of exact drops it also finds."
+        ),
+        "",
+        "| d | n | Exact s | Drops | Hybrid s | Hybrid recall | False drops |",
+        "|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in sorted(recs, key=lambda r: (r["d"], r["n"])):
+        h = r.get("hybrid")
+        hyb = f"{h['s']:.3f} | {h['recall']:.3f} | {h['false_drops']}" if h else "- | - | -"
+        out.append(f"| {r['d']} | {r['n']} | {r['cpu_exact_s']:.3f} | {r['cpu_drops']} | {hyb} |")
+    return [*out, ""]
+
+
 def _latest_per_key(recs: list[dict]) -> list[dict]:
     """Clustering cells, the last record per cell key (a resumed run re-runs error cells)."""
     latest: dict[str, dict] = {}
@@ -233,6 +343,8 @@ def _latest_per_key(recs: list[dict]) -> list[dict]:
 def render_sections(recs: list[dict], section: str | None = None) -> str:
     out: list[str] = []
     dedup = [r for r in recs if _is_dedup(r)]
+    dedup_cpu = [r for r in recs if _is_dedup_cpu(r)]
+    recall = [r for r in recs if _is_recall(r)]
     rerank = [r for r in recs if _is_rerank(r)]
     pipeline = [r for r in recs if _is_pipeline(r)]
     recs = _latest_per_key(recs)
@@ -250,6 +362,10 @@ def render_sections(recs: list[dict], section: str | None = None) -> str:
             out += [f"### {title}", "", *tables]
     if dedup and section in (None, "dedup"):
         out += render_dedup(dedup)
+    if dedup_cpu and section in (None, "dedup", "dedup_cpu"):
+        out += render_dedup_cpu(dedup_cpu)
+    if recall and section in (None, "recall"):
+        out += render_recall(recall)
     if rerank and section in (None, "rerank"):
         out += render_latency(rerank).splitlines() + [""]
     if pipeline and section in (None, "pipeline"):
@@ -257,61 +373,99 @@ def render_sections(recs: list[dict], section: str | None = None) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def _footer(recs: list[dict]) -> str:
-    recs = _latest_per_key(recs)
-    gpu_extras = [
-        rep["extras"]
-        for r in recs
-        for rep in r.get("repeats", [])
-        if isinstance(rep.get("extras"), dict) and rep["extras"].get("gpu")
-    ]
-    gpu_line = ""
-    if gpu_extras:
-        gpu_line = f"- GPU: {gpu_extras[0]['gpu']}, HIP {gpu_extras[0].get('hip')}\n"
-    if not recs:
-        return ""
+def _footer(recs: list[dict], heading: str = "## Run details") -> str:
+    """Versions and machines of every record; clustering parameters when clustering cells exist."""
+    clustering = _latest_per_key(recs)
+    others = [r for r in recs if not _is_clustering(r)]
+    every = clustering + others
+    gpus: list[str] = []
+    for r in clustering:
+        for rep in r.get("repeats", []):
+            ex = rep.get("extras")
+            if isinstance(ex, dict) and ex.get("gpu"):
+                desc = f"{ex['gpu']}, HIP {ex.get('hip')}"
+                if desc not in gpus:
+                    gpus.append(desc)
     versions: dict[str, list[str]] = {}
     machines: list[str] = []
-    for r in recs:
-        # Keep every version seen per package, not only the last record's.
-        for pkg, ver in r.get("versions", {}).items():
+    for r in every:
+        v = r.get("versions") or {}
+        if v.get("gpu"):
+            desc = f"{v['gpu']}, HIP {v.get('hip')}"
+            if desc not in gpus:
+                gpus.append(desc)
+        # Keep every version seen per package, not only the last record's; skip absent packages.
+        for pkg, ver in v.items():
+            if ver is None or pkg in ("gpu", "hip"):
+                continue
             seen = versions.setdefault(pkg, [])
             if str(ver) not in seen:
                 seen.append(str(ver))
-        m = r.get("machine", {})
-        desc = f"{m.get('cpu_model')} ({m.get('cpu_count')} threads), git {m.get('git_sha')}"
-        if desc not in machines:
-            machines.append(desc)
-    first = recs[0]
-    gen = first.get("generator", {})
-    params = first.get("params", {})
-    lines = [
-        "## Run details",
-        "",
-        f"- Versions: {', '.join(f'{k} {" / ".join(v)}' for k, v in sorted(versions.items()))}",
-        f"- Machine: {'; '.join(machines)}",
-        f"- Seed: {first.get('seed')}; dimension d = {first.get('d')}",
-        f"- Generator: {json.dumps(gen)}",
-        f"- unused_threshold: {params.get('unused_threshold')}",
-        (
-            f"- e-means epochs: {params.get('emeans_epochs')}; Lloyd's iterations: "
-            f"{params.get('lloyd_iters')}"
-        ),
-        f"- Wall budget per cell: {_fmt_budget(first.get('budget_s', 0))} s",
-        "",
-        (
-            "Inertia per point is `1 - max cosine` to the unit-normalised centroids, measured by one "
-            "shared scorer for every engine. Wall time covers training only and compares different "
-            "amounts of work per engine; the iteration column shows that."
-        ),
-    ]
-    if gpu_line:
-        lines.insert(4, gpu_line.rstrip("\n"))
+        m = r.get("machine")
+        if m:
+            desc = f"{m.get('cpu_model')} ({m.get('cpu_count')} threads), git {m.get('git_sha')}"
+            if desc not in machines:
+                machines.append(desc)
+    if not clustering and not versions and not machines:
+        return ""
+    lines = [heading, ""]
+    if versions:
+        joined = ", ".join(f"{k} {' / '.join(v)}" for k, v in sorted(versions.items()))
+        lines.append(f"- Versions: {joined}")
+    if gpus:
+        lines.append(f"- GPU: {'; '.join(gpus)}")
+    if machines:
+        lines.append(f"- Machine: {'; '.join(machines)}")
+    if clustering:
+        first = clustering[0]
+        gen = first.get("generator", {})
+        params = first.get("params", {})
+        lines += [
+            f"- Seed: {first.get('seed')}; dimension d = {first.get('d')}",
+            f"- Generator: {json.dumps(gen)}",
+            f"- unused_threshold: {params.get('unused_threshold')}",
+            (
+                f"- e-means epochs: {params.get('emeans_epochs')}; Lloyd's iterations: "
+                f"{params.get('lloyd_iters')}"
+            ),
+            f"- Wall budget per cell: {_fmt_budget(first.get('budget_s', 0))} s",
+            "",
+            (
+                "Inertia per point is `1 - max cosine` to the unit-normalised centroids, measured "
+                "by one shared scorer for every engine. Wall time covers training only and "
+                "compares different amounts of work per engine; the iteration column shows that."
+            ),
+        ]
     return "\n".join(lines) + "\n"
 
 
-def render_page(recs: list[dict], section: str | None = None) -> str:
-    return "# Benchmark results\n\n" + render_sections(recs, section) + "\n" + _footer(recs)
+def _with_extra(body: str, extra: str | None) -> str:
+    if not extra:
+        return body
+    return body.rstrip() + "\n\n" + extra.strip() + "\n"
+
+
+def render_page(
+    recs: list[dict],
+    section: str | None = None,
+    *,
+    extra: str | None = None,
+    v10: list[dict] | None = None,
+    v10_extra: str | None = None,
+) -> str:
+    body = _with_extra(render_sections(recs, section), extra)
+    if v10 is None:
+        return "# Benchmark results\n\n" + body + "\n" + _footer(recs)
+    out = ["# Benchmark results", "", V11_HEADING, "", body.rstrip(), ""]
+    foot = _footer(recs, "### Run details")
+    if foot:
+        out += [foot.rstrip(), ""]
+    out += [V10_HEADING, "", V10_INTRO, ""]
+    out += [_with_extra(render_sections(v10, section), v10_extra).rstrip(), ""]
+    foot = _footer(v10, "### Run details")
+    if foot:
+        out += [foot.rstrip(), ""]
+    return "\n".join(out)
 
 
 def replace_between_markers(text: str, body: str) -> str | None:
@@ -323,29 +477,37 @@ def replace_between_markers(text: str, body: str) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--in", dest="inputs", nargs="+", required=True)
+    p.add_argument("--in", dest="inputs", nargs="+", required=True, help="v1.1 records")
     p.add_argument("--out", default=None)
-    p.add_argument("--readme", default=None)
+    p.add_argument("--readme", default=None, help="README to update (v1.1 sections only)")
     p.add_argument(
         "--section",
         # latency: synthetic clustering wall time; rerank: the diversity plugin's rerank latency.
-        choices=["latency", "realset", "dedup", "rerank", "pipeline"],
+        choices=["latency", "realset", "dedup", "dedup_cpu", "recall", "rerank", "pipeline"],
         default=None,
     )
+    p.add_argument("--extra", default=None, help="markdown inserted after the v1.1 tables")
+    p.add_argument("--v10-in", dest="v10_in", nargs="+", default=None, help="v1.0 records")
+    p.add_argument("--v10-extra", default=None, help="markdown inserted after the v1.0 tables")
     args = p.parse_args(argv)
 
     recs = load(args.inputs)
-    bad = unknown_records(recs)
-    if bad:
-        print(
-            f"error: {len(bad)} record(s) of unknown kind (first: record {bad[0] + 1} of the "
-            "inputs); this report renders run.py clustering cells, gpu_dedup.py, latency.py "
-            "and pipeline_sizes records only",
-            file=sys.stderr,
-        )
-        return 2
+    v10 = load(args.v10_in) if args.v10_in else None
+    for name, group in (("--in", recs), ("--v10-in", v10 or [])):
+        bad = unknown_records(group)
+        if bad:
+            print(
+                f"error: {len(bad)} record(s) of unknown kind (first: record {bad[0] + 1} of the "
+                f"{name} inputs); this report renders run.py clustering cells, gpu_dedup.py, "
+                "gpu_recall.py, latency.py and pipeline_sizes records only",
+                file=sys.stderr,
+            )
+            return 2
+    extra = Path(args.extra).read_text() if args.extra else None
+    v10_extra = Path(args.v10_extra).read_text() if args.v10_extra else None
     if args.out:
-        Path(args.out).write_text(render_page(recs, args.section))
+        page = render_page(recs, args.section, extra=extra, v10=v10, v10_extra=v10_extra)
+        Path(args.out).write_text(page)
     if args.readme:
         path = Path(args.readme)
         new = replace_between_markers(path.read_text(), render_sections(recs, args.section))

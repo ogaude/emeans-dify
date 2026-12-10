@@ -1,29 +1,45 @@
-"""Hybrid-blocking recall on the low-contrast corpus: CPU e-means against GPU variants.
+"""Hybrid-blocking recall on the low-contrast corpus, on emeans-core: CPU blocking against GPU blocking.
 
-Runs under a ROCm interpreter (torch + emeans-rocm + emeans-server installed). The corpus is the
-`make_low_contrast` generator of emeans-server/tests/test_dedup_recall.py, loaded by file path.
-For every size it blocks the corpus with each variant, runs the engine's CPU `dedup_hybrid`
-(16 neighbours, threshold 0.95) and scores recall against the engine's CPU `dedup_exact`:
+The corpus is the `make_low_contrast` generator of emeans-server/tests/test_dedup_recall.py,
+loaded by file path. Blocking is e-means through emeans-core (the sidecar's CPU `cluster`, or
+`emeans_core.fit` on the GPU, which drives emeans-rocm on AMD); dedup is the sidecar's CPU
+`dedup_hybrid` (16 neighbours, threshold 0.95), scored against its CPU `dedup_exact`:
 
     recall = |hybrid dropped & exact dropped| / |exact dropped|
-    agree  = share of the model's labels equal to an FP32 argmax over its own centroids
+    agree  = share of the blocking labels equal to an FP32 argmax over its own centroids
 
-One JSON line per (n, variant) is appended to the output file. The GPU must be idle (run
-scripts/gpu_idle_check.sh first).
+Three stages, so the GPU process holds the GPU only for the GPU fits:
+
+- `--stage cpu` (a CPU-only interpreter, e.g. emeans-server/.venv): per base generates and caches
+  the corpus, times exact dedup, then runs the `core_cpu` variant end to end; one record each.
+- `--stage block-gpu` (a ROCm interpreter; the GPU must be idle, run scripts/gpu_idle_check.sh
+  first): checks the corpus caches before torch is imported, then fits each GPU variant
+  (`core_gpu_bf16`, `core_gpu_bf16_centered`, `core_gpu_fp32`) and caches labels and centroids.
+  A fit that ran on the CPU or in another precision stops the stage (exit 3) without writing.
+- `--stage score` (CPU only): dedup and recall for every cached GPU blocking; one record each.
+
+Cache layout (`--cache`, `<base>` being the --bases value; every file is written to a temporary
+name and renamed): `corpus-<base>.npz` (`x`, `pairs`) and `corpus-<base>.json` (n, n_pairs,
+sha256 of x, gen_s, exact_s, drops, versions; written last), `exact-<base>.npz` (`dropped`),
+`block-<base>-<variant>.npz` (`labels`, `centroids`) and `block-<base>-<variant>.json` (the fit's
+meta and versions, written after its npz: a json means a complete pair).
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
+import os
 import sys
 import time
 import types
-from importlib import metadata
 from pathlib import Path
 
 import numpy as np
+
+import machine
 
 REPO = Path(__file__).resolve().parent.parent
 TEST_FILE = REPO / "emeans-server" / "tests" / "test_dedup_recall.py"
@@ -34,7 +50,19 @@ SIZE = 50
 EPOCHS = 5
 SEED = 1234
 UNUSED = 0.1
-VARIANTS = ("cpu_numpy", "gpu_bf16_default", "gpu_bf16_centered", "gpu_fp32")
+PAIR_FRACTION = 0.075
+GPU_VARIANTS = {
+    "core_gpu_bf16": "bf16",
+    "core_gpu_bf16_centered": "bf16-centered",
+    "core_gpu_fp32": "fp32",
+}
+META_KEYS = (
+    "rung",
+    "backend_detail",
+    "engine",
+    "emeans_rocm_version",
+    "memory_estimate_bytes",
+)
 
 
 def _load_corpus_module():
@@ -62,151 +90,319 @@ def _load_corpus_module():
     return mod
 
 
-def _gpu_model(variant: str, xg, k: int):
-    import torch
-    from emeans_rocm import Emeans, QuantizedEmeans
-    from emeans_rocm.quantizer import CastQuantizer
-
-    d = xg.shape[1]
-    common = {"nepochs": EPOCHS, "seed": SEED, "spherical": True, "unused_threshold": UNUSED}
-    torch.cuda.synchronize()
-    t0 = time.perf_counter()
-    if variant == "gpu_bf16_default":
-        em = Emeans(d, k, **common)
-    elif variant == "gpu_bf16_centered":
-        q = CastQuantizer(d, torch.bfloat16, center=True)
-        q.train(xg[:100_000])
-        q.to(xg.device)
-        em = QuantizedEmeans(d, k, quantizer=q, **common)
-    elif variant == "gpu_fp32":
-        em = QuantizedEmeans(d, k, quantizer=None, **common)
-    else:
-        raise ValueError(variant)
-    em.train(xg)
-    torch.cuda.synchronize()
-    return em, time.perf_counter() - t0
+def _atomic_write(path: Path, write, mode: str = "wb") -> None:
+    """Write through a temporary name in the same directory, then rename."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open(mode) as fh:
+        write(fh)
+    os.replace(tmp, path)
 
 
-def _block_gpu(variant: str, x: np.ndarray, k: int, warm: bool):
-    import torch
+def _save_npz(path: Path, **arrays) -> None:
+    _atomic_write(path, lambda fh: np.savez(fh, **arrays))
 
-    xg = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).to("cuda")
-    if warm:
-        _gpu_model(variant, xg[: min(len(xg), 4096)], min(k, 64))
-    # Per-variant peak: without a reset, max_memory_allocated() is the process-wide maximum
-    # across earlier variants and sizes. The reset keeps xg (already allocated) in the peak.
-    torch.cuda.synchronize()
-    torch.cuda.reset_peak_memory_stats()
-    em, train_s = _gpu_model(variant, xg, k)
-    out = em.assign(xg)
-    labels = out[1].detach().cpu().numpy().astype(np.int64)
-    cents = em.centroids.detach().float().cpu().numpy()
-    cg = torch.as_tensor(cents, device="cuda")
-    ref = torch.empty(len(x), dtype=torch.long, device="cuda")
+
+def _save_json(path: Path, obj: dict) -> None:
+    _atomic_write(path, lambda fh: fh.write(json.dumps(obj, indent=1) + "\n"), mode="w")
+
+
+def sha256_array(x: np.ndarray) -> str:
+    return hashlib.sha256(np.ascontiguousarray(x).tobytes()).hexdigest()
+
+
+def corpus_paths(cache: Path, base: int) -> tuple[Path, Path, Path]:
+    return cache / f"corpus-{base}.npz", cache / f"corpus-{base}.json", cache / f"exact-{base}.npz"
+
+
+def block_paths(cache: Path, base: int, variant: str) -> tuple[Path, Path]:
+    return cache / f"block-{base}-{variant}.npz", cache / f"block-{base}-{variant}.json"
+
+
+def _bases(args) -> list[int]:
+    return [int(v) for v in args.bases.split(",")]
+
+
+def _k(n: int) -> int:
+    return -(-n // SIZE)
+
+
+def _agree(x: np.ndarray, labels: np.ndarray, cents: np.ndarray) -> float:
+    """Share of labels equal to the FP32 argmax over the centroids, computed in blocks."""
+    c = np.ascontiguousarray(cents, dtype=np.float32)
+    ref = np.empty(len(x), dtype=np.int64)
     for b0 in range(0, len(x), 4096):
-        ref[b0 : b0 + 4096] = (xg[b0 : b0 + 4096] @ cg.T).argmax(1)
-    agree = float((ref.cpu().numpy() == labels).mean())
-    peak = int(torch.cuda.max_memory_allocated())
-    del xg, cg, ref, em
-    torch.cuda.empty_cache()
-    return labels, cents, train_s, agree, peak
+        ref[b0 : b0 + 4096] = (x[b0 : b0 + 4096] @ c.T).argmax(1)
+    return float((ref == np.asarray(labels, dtype=np.int64)).mean())
 
 
-def _block_cpu(x: np.ndarray, k: int):
-    from faiss.contrib.e_means import NumpyEmeans
+def _score(x: np.ndarray, exact_dropped: set[int], labels, cents) -> dict:
+    from emeans_server.core.dedup import dedup_hybrid
 
-    em = NumpyEmeans(
-        x.shape[1], k, nepochs=EPOCHS, seed=SEED, spherical=True, unused_threshold=UNUSED
-    )
     t0 = time.perf_counter()
-    em.train(x)
-    t = time.perf_counter() - t0
-    cents = np.ascontiguousarray(em.centroids, dtype=np.float32)
-    labels = (x @ cents.T).argmax(1).astype(np.int64)
-    out = em.assign(x)
-    own = np.asarray(out[1]).astype(np.int64)
-    agree = float((own == labels).mean())
-    return own, cents, t, agree
+    _hk, hd = dedup_hybrid(x, THRESHOLD, labels, cents, NEIGHBOURS)
+    hyb_s = time.perf_counter() - t0
+    x64 = x.astype(np.float64)
+    false_drops = sum(1 for j, (r, _s) in hd.items() if float(x64[j] @ x64[r]) < THRESHOLD - 1e-6)
+    return {
+        "hybrid_drops": len(hd),
+        "recall": len(set(hd) & exact_dropped) / max(1, len(exact_dropped)),
+        "agree": _agree(x, labels, cents),
+        "false_drops": false_drops,
+        "hybrid_dedup_s": hyb_s,
+    }
+
+
+def _record(base: int, meta: dict, variant: str, corpus_seed: int) -> dict:
+    n = meta["n"]
+    return {
+        "n": n,
+        "base_rows": base,
+        "pairs": meta["n_pairs"],
+        "variant": variant,
+        "k": _k(n),
+        "cluster_size": SIZE,
+        "neighbours": NEIGHBOURS,
+        "threshold": THRESHOLD,
+        "epochs": EPOCHS,
+        "seed": SEED,
+        "corpus_seed": corpus_seed,
+        "unused_threshold": UNUSED,
+        "exact_drops": meta["drops"],
+        "exact_cpu_s": meta["exact_s"],
+    }
+
+
+def _append(out: Path, rec: dict) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("a") as fh:
+        fh.write(json.dumps(rec) + "\n")
+
+
+def stage_cpu(args) -> int:
+    from emeans_server.core.cluster import cluster
+    from emeans_server.core.dedup import dedup_exact
+
+    mod = _load_corpus_module()
+    cache, out = Path(args.cache), Path(args.out)
+    cache.mkdir(parents=True, exist_ok=True)
+    info, vers = machine.machine_info(), machine.versions()
+    for base in _bases(args):
+        cpath, jpath, epath = corpus_paths(cache, base)
+        t0 = time.perf_counter()
+        x, pairs = mod.make_low_contrast(
+            args.corpus_seed, n=base, n_pairs=int(base * PAIR_FRACTION)
+        )
+        x = np.ascontiguousarray(x, dtype=np.float32)
+        gen_s = time.perf_counter() - t0
+        _save_npz(cpath, x=x, pairs=np.asarray(pairs, dtype=np.int64))
+        t0 = time.perf_counter()
+        _ek, ed = dedup_exact(x, THRESHOLD)
+        exact_s = time.perf_counter() - t0
+        _save_npz(epath, dropped=np.asarray(sorted(ed), dtype=np.int64))
+        meta = {
+            "base": base,
+            "n": len(x),
+            "n_pairs": int(pairs),
+            "corpus_seed": args.corpus_seed,
+            "sha256": sha256_array(x),
+            "gen_s": gen_s,
+            "exact_s": exact_s,
+            "drops": len(ed),
+            "versions": vers,
+        }
+        _save_json(jpath, meta)
+        print(
+            f"n={len(x)} pairs={pairs} exact_drops={len(ed)} gen {gen_s:.0f}s exact {exact_s:.1f}s"
+        )
+
+        k = _k(len(x))
+        t0 = time.perf_counter()
+        res = cluster(x, k, seed=SEED, nepochs=EPOCHS, unused_threshold=UNUSED)
+        wall_s = time.perf_counter() - t0
+        scored = _score(x, set(ed), res.labels, res.centroids)
+        rec = {
+            **_record(base, meta, "core_cpu", args.corpus_seed),
+            **scored,
+            "train_s": res.train_ms / 1e3,
+            "cluster_wall_s": wall_s,
+            "peak_gpu_bytes": None,
+            "stage": "cpu",
+            "machine": info,
+            "versions": vers,
+        }
+        _append(out, rec)
+        print(
+            f"  core_cpu: recall {rec['recall']:.3f} agree {rec['agree']:.3f} "
+            f"train {rec['train_s']:.2f}s hybrid {rec['hybrid_dedup_s']:.1f}s "
+            f"false_drops {rec['false_drops']}",
+            flush=True,
+        )
+    return 0
+
+
+def check_corpus(cache: Path, bases: list[int], need_exact: bool) -> list[str]:
+    """Problems with the cached corpora (missing files, x not matching its sha256)."""
+    problems = []
+    for base in bases:
+        cpath, jpath, epath = corpus_paths(cache, base)
+        need = [cpath, jpath] + ([epath] if need_exact else [])
+        missing = [p for p in need if not p.is_file()]
+        if missing:
+            problems += [f"base={base}: {p} missing" for p in missing]
+            continue
+        meta = json.loads(jpath.read_text())
+        if sha256_array(np.load(cpath)["x"]) != meta.get("sha256"):
+            problems.append(f"base={base}: x in {cpath} does not match the sha256 in {jpath}")
+    return problems
+
+
+def _refuse(problems: list[str], what: str) -> int:
+    for p in problems:
+        print(f"error: {p}", file=sys.stderr)
+    print(f"error: run --stage cpu first; {what}", file=sys.stderr)
+    return 2
+
+
+def _fit(emeans_core, x, k, precision):
+    return emeans_core.fit(
+        x,
+        k,
+        spherical=True,
+        device="gpu",
+        precision=precision,
+        init="sample",
+        nepochs=EPOCHS,
+        seed=SEED,
+        unused_threshold=UNUSED,
+        cpu_fallback=False,
+    )
+
+
+def stage_block_gpu(args) -> int:
+    cache = Path(args.cache)
+    bases = _bases(args)
+    problems = check_corpus(cache, bases, need_exact=False)
+    if problems:
+        return _refuse(problems, "the GPU was not touched")
+
+    import emeans_core
+    import torch
+
+    vers = {
+        **machine.versions(),
+        "hip": torch.version.hip,
+        "gpu": torch.cuda.get_device_name(0),
+    }
+    for base in bases:
+        cpath, jpath, _ = corpus_paths(cache, base)
+        x = np.ascontiguousarray(np.load(cpath)["x"], dtype=np.float32)
+        n = len(x)
+        k = _k(n)
+        for variant, precision in GPU_VARIANTS.items():
+            _fit(emeans_core, x[: min(n, 4096)], min(k, 64), precision)
+            torch.cuda.synchronize()
+            torch.cuda.reset_peak_memory_stats()
+            t0 = time.perf_counter()
+            res = _fit(emeans_core, x, k, precision)
+            torch.cuda.synchronize()
+            wall_s = time.perf_counter() - t0
+            if res.backend != "gpu" or res.precision != precision:
+                print(
+                    f"error: base={base} {variant}: requested gpu/{precision}, ran "
+                    f"{res.backend}/{res.precision}; stopping, nothing written for this variant",
+                    file=sys.stderr,
+                )
+                return 3
+            info = res.info
+            meta = {
+                "base": base,
+                "n": n,
+                "k": k,
+                "variant": variant,
+                "precision": res.precision,
+                "backend": res.backend,
+                "train_s": info["train_ns"] / 1e9,
+                "wall_s": wall_s,
+                "peak_allocated_bytes": int(torch.cuda.max_memory_allocated()),
+                "peak_reserved_bytes": int(torch.cuda.max_memory_reserved()),
+                **{key: info.get(key) for key in META_KEYS},
+                "corpus_sha256": json.loads(jpath.read_text())["sha256"],
+                "versions": vers,
+            }
+            npz, js = block_paths(cache, base, variant)
+            _save_npz(
+                npz,
+                labels=np.asarray(res.labels, dtype=np.int64),
+                centroids=np.ascontiguousarray(res.centroids, dtype=np.float32),
+            )
+            _save_json(js, meta)
+            del res
+            torch.cuda.empty_cache()
+            print(
+                f"base={base} {variant}: train {meta['train_s']:.2f}s wall {wall_s:.2f}s "
+                f"rung {meta['rung']} peak {meta['peak_allocated_bytes'] / 1e9:.2f} GB",
+                flush=True,
+            )
+    return 0
+
+
+def stage_score(args) -> int:
+    cache, out = Path(args.cache), Path(args.out)
+    bases = _bases(args)
+    problems = check_corpus(cache, bases, need_exact=True)
+    if problems:
+        return _refuse(problems, "nothing scored")
+    info, vers = machine.machine_info(), machine.versions()
+    for base in bases:
+        cpath, jpath, epath = corpus_paths(cache, base)
+        x = np.ascontiguousarray(np.load(cpath)["x"], dtype=np.float32)
+        meta = json.loads(jpath.read_text())
+        exact = {int(j) for j in np.load(epath)["dropped"]}
+        for variant in GPU_VARIANTS:
+            npz, js = block_paths(cache, base, variant)
+            if not js.is_file() or not npz.is_file():
+                print(f"base={base} {variant}: no complete blocking in the cache, skipped")
+                continue
+            bmeta = json.loads(js.read_text())
+            z = np.load(npz)
+            scored = _score(x, exact, z["labels"], z["centroids"])
+            rec = {
+                **_record(base, meta, variant, meta.get("corpus_seed", args.corpus_seed)),
+                **scored,
+                "train_s": bmeta["train_s"],
+                "fit_wall_s": bmeta["wall_s"],
+                "precision": bmeta["precision"],
+                "backend": bmeta["backend"],
+                **{key: bmeta.get(key) for key in META_KEYS},
+                "peak_gpu_bytes": bmeta["peak_allocated_bytes"],
+                "peak_reserved_bytes": bmeta["peak_reserved_bytes"],
+                "stage": "score",
+                "machine": info,
+                "versions": bmeta["versions"],
+                "score_versions": vers,
+            }
+            _append(out, rec)
+            print(
+                f"base={base} {variant}: recall {rec['recall']:.3f} agree {rec['agree']:.3f} "
+                f"hybrid {rec['hybrid_dedup_s']:.1f}s false_drops {rec['false_drops']}",
+                flush=True,
+            )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--stage", choices=["cpu", "block-gpu", "score"], required=True)
     p.add_argument("--bases", default="20000,50000,100000,200000", help="base rows (n)")
     p.add_argument("--corpus-seed", type=int, default=0)
-    p.add_argument("--out", required=True)
+    p.add_argument("--cache", default=".cache/gpu_recall")
+    p.add_argument("--out", default=None, help="records file (stages cpu and score)")
     args = p.parse_args(argv)
-
-    import torch
-    from emeans_server.core.dedup import dedup_exact, dedup_hybrid
-
-    mod = _load_corpus_module()
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    env = {
-        "torch": torch.__version__,
-        "hip": torch.version.hip,
-        "gpu": torch.cuda.get_device_name(0),
-        "emeans-rocm": metadata.version("emeans-rocm"),
-        "faiss-cpu": metadata.version("faiss-cpu"),
-        "numpy": metadata.version("numpy"),
-    }
-    for base in (int(v) for v in args.bases.split(",")):
-        n_pairs = int(base * 0.075)
-        t0 = time.perf_counter()
-        x, pairs = mod.make_low_contrast(args.corpus_seed, n=base, n_pairs=n_pairs)
-        x = np.ascontiguousarray(x, dtype=np.float32)
-        n = len(x)
-        gen_s = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        _ek, ed = dedup_exact(x, THRESHOLD)
-        exact_s = time.perf_counter() - t0
-        k = -(-n // SIZE)
-        print(f"n={n} pairs={pairs} exact_drops={len(ed)} gen {gen_s:.0f}s exact {exact_s:.1f}s")
-        for variant in VARIANTS:
-            if variant == "cpu_numpy":
-                labels, cents, train_s, agree = _block_cpu(x, k)
-                peak = None
-            else:
-                labels, cents, train_s, agree, peak = _block_gpu(variant, x, k, warm=True)
-            t0 = time.perf_counter()
-            _hk, hd = dedup_hybrid(x, THRESHOLD, labels, cents, NEIGHBOURS)
-            hyb_s = time.perf_counter() - t0
-            both = len(set(hd) & set(ed))
-            false_drops = sum(
-                1 for j, (r, _s) in hd.items() if float(x[j] @ x[r]) < THRESHOLD - 1e-6
-            )
-            rec = {
-                "n": n,
-                "base_rows": base,
-                "pairs": pairs,
-                "variant": variant,
-                "k": k,
-                "cluster_size": SIZE,
-                "neighbours": NEIGHBOURS,
-                "threshold": THRESHOLD,
-                "epochs": EPOCHS,
-                "seed": SEED,
-                "corpus_seed": args.corpus_seed,
-                "unused_threshold": UNUSED,
-                "exact_drops": len(ed),
-                "hybrid_drops": len(hd),
-                "recall": both / max(1, len(ed)),
-                "agree": agree,
-                "false_drops": false_drops,
-                "train_s": train_s,
-                "hybrid_dedup_s": hyb_s,
-                "exact_cpu_s": exact_s,
-                "peak_gpu_bytes": peak,
-                "versions": env,
-            }
-            with out.open("a") as fh:
-                fh.write(json.dumps(rec) + "\n")
-            print(
-                f"  {variant}: recall {rec['recall']:.3f} agree {agree:.3f} train {train_s:.2f}s "
-                f"hybrid {hyb_s:.1f}s false_drops {false_drops}",
-                flush=True,
-            )
-    return 0
+    if args.stage == "block-gpu":
+        return stage_block_gpu(args)
+    if not args.out:
+        p.error(f"--stage {args.stage} needs --out")
+    return stage_cpu(args) if args.stage == "cpu" else stage_score(args)
 
 
 if __name__ == "__main__":
