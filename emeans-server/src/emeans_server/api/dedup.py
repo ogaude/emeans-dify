@@ -33,8 +33,8 @@ def resolve_auto(s: Settings) -> tuple[str, str]:
     (README "GPU results"), and GPU blocking lost recall. The auto reason comes from
     EMEANS_DEVICE alone, without a GPU probe. The exact path itself does probe: with
     EMEANS_DEVICE not `cpu`, the first exact request with n >= EMEANS_GPU_MIN_N runs the
-    one-time GPU probe in select_backend (it imports torch, about 0.8 s, inside the heavy
-    lock); later requests reuse the cached answer.
+    one-time GPU probe in select_backend (it imports torch and starts a GPU context, about
+    1.2 s on the host, inside the heavy lock); later requests reuse the cached answer.
     """
     if s.device == "cpu":
         return "exact", "cpu_backend"
