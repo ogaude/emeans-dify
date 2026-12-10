@@ -30,8 +30,8 @@ flowchart LR
   Tools -- texte --> Embed[Point d'accès d'embedding<br/>modèle de l'espace, compatible OpenAI ou TEI]
   Rerank -- texte --> Embed
   subgraph Sidecar[sidecar emeans-server, FastAPI, un worker]
-    CPU[Chemin CPU<br/>numpy, faiss, e-means]
-    GPU[Chemin GPU, optionnel<br/>torch ROCm, emeans-rocm]
+    CPU[Chemin CPU<br/>emeans-core, e-means de faiss]
+    GPU[Chemin GPU, optionnel<br/>emeans-core, emeans-rocm, torch ROCm]
   end
   Script[examples/dedup_knowledge_base.py] -- vecteurs --> Sidecar
   Script -- texte --> Embed
@@ -107,11 +107,12 @@ Détails du sidecar (API, limites, configuration, erreurs) :
 
 ## ROCm (GPU AMD)
 
-L'image par défaut est CPU seul et tourne sur n'importe quel hôte. La cible d'image `rocm` ajoute
+L'image par défaut est CPU seul et tourne sur n'importe quel hôte. Les deux images font tourner le
+même moteur, `emeans-core` ; la cible d'image `rocm` y ajoute son backend GPU AMD. Elle installe
 torch avec l'espace utilisateur ROCm (`torch[device-gfx1200]==2.14.0+rocm10.1.0` depuis l'index de
-wheels d'AMD, jamais le torch de PyPI), `emeans-rocm` et un compilateur C pour la compilation de
-Triton au premier usage. Elle pèse environ 9 Go et se construit en local ; aucune image n'est
-publiée.
+wheels d'AMD, jamais le torch de PyPI), `emeans-rocm` via l'extra `rocm` d'emeans-core, et un
+compilateur C pour la compilation de Triton au premier usage. Elle pèse 9,23 Go et se construit en
+local ; aucune image n'est publiée.
 
 ```bash
 cd emeans-server
@@ -125,8 +126,9 @@ que uv trouve cette version exacte sur l'index d'AMD tandis que les autres dépe
 PyPI.
 
 - **Ce qui tourne sur le GPU.** Avec `EMEANS_DEVICE=auto` (défini par `compose.rocm.yaml`), un GPU
-  utilisable et au moins `EMEANS_GPU_MIN_N` lignes (20000 par défaut) : `/dedup` exact et
-  `/cluster` avec `k < n`. La dédup hybride et `/diversify` tournent toujours sur le CPU.
+  utilisable et au moins `EMEANS_GPU_MIN_N` lignes (20000 par défaut) : `/dedup` exact
+  (`dedup(exact=True)` d'emeans-core) et `/cluster` avec `k < n` (`fit` d'emeans-core avec la
+  conversion BF16 centrée). La dédup hybride et `/diversify` tournent toujours sur le CPU.
 - **Repli.** Le GPU est un chemin rapide, jamais une obligation. Toute erreur GPU renvoie le
   résultat CPU (`meta.backend: "cpu"`, `meta.fallback_reason: "gpu_error"`) et met le GPU de côté
   pendant `EMEANS_GPU_COOLDOWN_S` secondes (300 par défaut). Une dédup exacte ou un clustering qui
@@ -143,10 +145,11 @@ PyPI.
   le sidecar partage le GPU avec tout ce que vous exécutez, et apparaît comme processus KFD dès
   son premier `/health`.
 
-Même résultat que le CPU, précisément : mêmes ensembles conservés et supprimés sur des données à
-marge sûre (aucune paire à moins de 1e-5 du seuil) et similarités à 1e-5 près ; les paires à moins
-de 1e-6 du seuil peuvent différer, car les produits matriciels FP32 du GPU n'arrondissent pas comme
-le BLAS du CPU.
+Même résultat que le CPU, précisément : les deux chemins sont emeans-core, et la dédup exacte
+revérifie en float64 les similarités proches du seuil ; seule une paire à l'arrondi FP32 près du
+seuil peut donc être tranchée autrement. Dans le benchmark de dédup exacte sur GPU, le GPU a
+conservé et supprimé les mêmes lignes, avec les mêmes représentants, que le CPU dans les 18
+cellules (n = 100 à 200 000, d = 384 et 768).
 
 **NVIDIA et autres GPU.** Le chemin CPU fonctionne partout. La sonde de backend du sidecar nomme
 aussi une version CUDA de torch (`backend` dans `/health`), mais seul ROCm sur gfx1200 a été exécuté
@@ -184,20 +187,22 @@ uv run examples/dedup_knowledge_base.py --dataset-id <uuid du dataset> \
   --apply --from-report dedup-report-<uuid du dataset>.json                             # désactive
 ```
 
-Vérification réelle sur une pile Dify 1.20.0 locale (deux documents de 12 chunks) : l'exécution à
-blanc a trouvé 8 doublons (5 textes identiques, 3 reformulés à un cosinus de 0,9992, 0,9970 et
-0,9918), l'application a désactivé 8 segments sur 8, le nombre de segments est resté à 24 et aucune
-requête `DELETE` n'a été faite. Détails et lacunes : [docs/e2e/phase4/README.md](docs/e2e/phase4/README.md).
+Vérification réelle sur une pile Dify 1.20.0 locale (deux documents de 12 chunks, faite avant le
+passage à emeans-core) : l'exécution à blanc a trouvé 8 doublons (5 textes identiques, 3
+reformulés), l'application a désactivé 8 segments sur 8, le nombre de segments est resté à 24 et
+aucune requête `DELETE` n'a été faite. Détails, similarités et lacunes :
+[docs/e2e/phase4/README.md](docs/e2e/phase4/README.md).
 
 ## Benchmarks
 
-e-means (CPU, et ROCm sur GPU AMD) face à Lloyd (scikit-learn) et Lloyd (faiss), sur des
-embeddings synthétiques à graine fixe en d = 768, tous les moteurs étant notés par un même
-évaluateur. Le temps mural compare des quantités de travail différentes (5 époques e-means contre
-jusqu'à 25 itérations de Lloyd ; la colonne des itérations donne le nombre), ce n'est donc pas un
-coût par itération. Mesuré sur un Intel Core Ultra 5 225 (10 threads) et un AMD Radeon RX 9060 XT ;
-l'hôte était partagé avec environ 25 conteneurs sans rapport (charge moyenne de 3 à 10), donc les
-temps inférieurs à environ 1 s sont bruités.
+e-means via emeans-core (sur CPU, et sur GPU AMD avec emeans-rocm) face à Lloyd (scikit-learn) et
+Lloyd (faiss), sur des embeddings synthétiques à graine fixe en d = 768, tous les moteurs étant
+notés par un même évaluateur. Le temps mural compare des quantités de travail différentes
+(5 époques e-means contre jusqu'à 25 itérations de Lloyd ; la colonne des itérations donne le
+nombre), ce n'est donc pas un coût par itération. Mesuré avec emeans-core 0.2.5 et emeans-rocm
+0.2.16 sur un Intel Core Ultra 5 225 (10 threads) et un AMD Radeon RX 9060 XT ; l'hôte était
+partagé avec des charges sans rapport, et les grilles CPU ont commencé à une charge moyenne
+d'environ 1 et fini entre 10 et 12, donc les temps inférieurs à environ 1 s sont bruités.
 
 <!-- bench:start -->
 ### Latency on synthetic data
@@ -206,72 +211,75 @@ temps inférieurs à environ 1 s sont bruités.
 
 | N | k | Engine | Iterations | Wall s (median) | Inertia per point | Status |
 |---:|---:|---|---:|---:|---:|---|
-| 50 | 1 | e-means (CPU) | 5 | 0.004 | 0.33292 | ok |
+| 50 | 1 | e-means (emeans-core, CPU) | 5 | 0.004 | 0.33292 | ok |
 | 50 | 1 | Lloyd's (scikit-learn) | 2 | 0.005 | 0.33292 | ok |
-| 50 | 1 | Lloyd's (faiss) | 25 | 0.000 | 0.33292 | ok |
-| 50 | 1 | e-means ROCm (centered BF16) | 5 | 0.029 | 0.33292 | ok |
-| 50 | 1 | e-means ROCm (FP32) | 5 | 0.022 | 0.33292 | ok |
-| 500 | 10 | e-means (CPU) | 5 | 0.030 | 0.31808 | ok |
-| 500 | 10 | Lloyd's (scikit-learn) | 13 | 0.008 | 0.32104 | ok |
+| 50 | 1 | Lloyd's (faiss) | 25 | 0.002 | 0.33292 | ok |
+| 50 | 1 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.031 | 0.33292 | ok |
+| 50 | 1 | e-means (emeans-core, GPU, FP32) | 5 | 0.027 | 0.33292 | ok |
+| 500 | 10 | e-means (emeans-core, CPU) | 5 | 0.017 | 0.31808 | ok |
+| 500 | 10 | Lloyd's (scikit-learn) | 13 | 0.009 | 0.32104 | ok |
 | 500 | 10 | Lloyd's (faiss) | 25 | 0.001 | 0.32534 | ok |
-| 500 | 10 | e-means ROCm (centered BF16) | 5 | 0.042 | 0.31743 | ok |
-| 500 | 10 | e-means ROCm (FP32) | 5 | 0.033 | 0.31733 | ok |
-| 10000 | 200 | e-means (CPU) | 5 | 0.374 | 0.18044 | ok |
-| 10000 | 200 | Lloyd's (scikit-learn) | 22 | 0.148 | 0.18953 | ok |
-| 10000 | 200 | Lloyd's (faiss) | 25 | 0.137 | 0.19263 | ok |
-| 10000 | 200 | e-means ROCm (centered BF16) | 5 | 0.027 | 0.17593 | ok |
-| 10000 | 200 | e-means ROCm (FP32) | 5 | 0.024 | 0.17636 | ok |
-| 100000 | 2000 | e-means (CPU) | 5 | 7.731 | 0.15819 | ok |
-| 100000 | 2000 | Lloyd's (scikit-learn) | 15 | 5.841 | 0.15876 | ok |
-| 100000 | 2000 | Lloyd's (faiss) | 25 | 10.095 | 0.15885 | ok |
-| 100000 | 2000 | e-means ROCm (centered BF16) | 5 | 0.567 | 0.15846 | ok |
-| 100000 | 2000 | e-means ROCm (FP32) | 5 | 0.566 | 0.15848 | ok |
-| 1000000 | 20000 | e-means (CPU) | 5 | 644.958 | 0.15687 | ok |
-| 1000000 | 20000 | Lloyd's (scikit-learn) | 20 | 896.485 | 0.15761 | ok |
+| 500 | 10 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.041 | 0.31743 | ok |
+| 500 | 10 | e-means (emeans-core, GPU, FP32) | 5 | 0.043 | 0.31733 | ok |
+| 10000 | 200 | e-means (emeans-core, CPU) | 5 | 0.513 | 0.18044 | ok |
+| 10000 | 200 | Lloyd's (scikit-learn) | 22 | 0.154 | 0.18953 | ok |
+| 10000 | 200 | Lloyd's (faiss) | 25 | 0.131 | 0.19263 | ok |
+| 10000 | 200 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.028 | 0.17593 | ok |
+| 10000 | 200 | e-means (emeans-core, GPU, FP32) | 5 | 0.024 | 0.17636 | ok |
+| 100000 | 2000 | e-means (emeans-core, CPU) | 5 | 8.829 | 0.15819 | ok |
+| 100000 | 2000 | Lloyd's (scikit-learn) | 15 | 6.045 | 0.15876 | ok |
+| 100000 | 2000 | Lloyd's (faiss) | 25 | 9.642 | 0.15885 | ok |
+| 100000 | 2000 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.358 | 0.15846 | ok |
+| 100000 | 2000 | e-means (emeans-core, GPU, FP32) | 5 | 0.549 | 0.15848 | ok |
+| 1000000 | 20000 | e-means (emeans-core, CPU) | 5 | 699.108 | 0.15687 | ok |
+| 1000000 | 20000 | Lloyd's (scikit-learn) | 20 | 816.037 | 0.15761 | ok |
 | 1000000 | 20000 | Lloyd's (faiss) | - | - | - | timeout > 1800 s |
-| 1000000 | 20000 | e-means ROCm (centered BF16) | 5 | 3.278 | 0.15713 | ok |
-| 1000000 | 20000 | e-means ROCm (FP32) | 5 | 23.760 | 0.15713 | ok |
+| 1000000 | 20000 | e-means (emeans-core, GPU, centered BF16) | 5 | 3.290 | 0.15713 | ok |
+| 1000000 | 20000 | e-means (emeans-core, GPU, FP32) | 5 | 23.843 | 0.15713 | ok |
 
 **Cluster count k = 100**
 
 | N | k | Engine | Iterations | Wall s (median) | Inertia per point | Status |
 |---:|---:|---|---:|---:|---:|---|
-| 50 | 100 | e-means (CPU) | - | - | - | skipped (k >= N) |
+| 50 | 100 | e-means (emeans-core, CPU) | - | - | - | skipped (k >= N) |
 | 50 | 100 | Lloyd's (scikit-learn) | - | - | - | skipped (k >= N) |
 | 50 | 100 | Lloyd's (faiss) | - | - | - | skipped (k >= N) |
-| 50 | 100 | e-means ROCm (centered BF16) | - | - | - | skipped (k >= N) |
-| 50 | 100 | e-means ROCm (FP32) | - | - | - | skipped (k >= N) |
-| 500 | 100 | e-means (CPU) | 5 | 0.021 | 0.19725 | ok |
-| 500 | 100 | Lloyd's (scikit-learn) | 8 | 0.008 | 0.19526 | ok |
-| 500 | 100 | Lloyd's (faiss) | 25 | 0.006 | 0.20029 | ok |
-| 500 | 100 | e-means ROCm (centered BF16) | 5 | 0.021 | 0.19745 | ok |
-| 500 | 100 | e-means ROCm (FP32) | 5 | 0.017 | 0.19626 | ok |
-| 10000 | 100 | e-means (CPU) | 5 | 0.340 | 0.21802 | ok |
-| 10000 | 100 | Lloyd's (scikit-learn) | 25 | 0.103 | 0.22503 | ok |
-| 10000 | 100 | Lloyd's (faiss) | 25 | 0.168 | 0.23031 | ok |
-| 10000 | 100 | e-means ROCm (centered BF16) | 5 | 0.027 | 0.21971 | ok |
-| 10000 | 100 | e-means ROCm (FP32) | 5 | 0.023 | 0.21913 | ok |
-| 100000 | 100 | e-means (CPU) | 5 | 2.439 | 0.22184 | ok |
-| 100000 | 100 | Lloyd's (scikit-learn) | 25 | 1.154 | 0.22744 | ok |
-| 100000 | 100 | Lloyd's (faiss) | 25 | 2.223 | 0.23018 | ok |
-| 100000 | 100 | e-means ROCm (centered BF16) | 5 | 0.366 | 0.22316 | ok |
-| 100000 | 100 | e-means ROCm (FP32) | 5 | 0.295 | 0.22260 | ok |
-| 1000000 | 100 | e-means (CPU) | 5 | 26.483 | 0.22081 | ok |
-| 1000000 | 100 | Lloyd's (scikit-learn) | 25 | 17.228 | 0.22984 | ok |
-| 1000000 | 100 | Lloyd's (faiss) | 25 | 26.507 | 0.22693 | ok |
-| 1000000 | 100 | e-means ROCm (centered BF16) | 5 | 0.850 | 0.22067 | ok |
-| 1000000 | 100 | e-means ROCm (FP32) | 5 | 0.618 | 0.22052 | ok |
+| 50 | 100 | e-means (emeans-core, GPU, centered BF16) | - | - | - | skipped (k >= N) |
+| 50 | 100 | e-means (emeans-core, GPU, FP32) | - | - | - | skipped (k >= N) |
+| 500 | 100 | e-means (emeans-core, CPU) | 5 | 0.028 | 0.19725 | ok |
+| 500 | 100 | Lloyd's (scikit-learn) | 8 | 0.011 | 0.19526 | ok |
+| 500 | 100 | Lloyd's (faiss) | 25 | 0.005 | 0.20029 | ok |
+| 500 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.021 | 0.19745 | ok |
+| 500 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.021 | 0.19626 | ok |
+| 10000 | 100 | e-means (emeans-core, CPU) | 5 | 0.525 | 0.21802 | ok |
+| 10000 | 100 | Lloyd's (scikit-learn) | 25 | 0.108 | 0.22503 | ok |
+| 10000 | 100 | Lloyd's (faiss) | 25 | 0.144 | 0.23031 | ok |
+| 10000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.032 | 0.21971 | ok |
+| 10000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.021 | 0.21913 | ok |
+| 100000 | 100 | e-means (emeans-core, CPU) | 5 | 3.070 | 0.22184 | ok |
+| 100000 | 100 | Lloyd's (scikit-learn) | 25 | 1.170 | 0.22744 | ok |
+| 100000 | 100 | Lloyd's (faiss) | 25 | 2.571 | 0.23018 | ok |
+| 100000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.355 | 0.22316 | ok |
+| 100000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.285 | 0.22260 | ok |
+| 1000000 | 100 | e-means (emeans-core, CPU) | 5 | 27.677 | 0.22081 | ok |
+| 1000000 | 100 | Lloyd's (scikit-learn) | 25 | 19.931 | 0.22984 | ok |
+| 1000000 | 100 | Lloyd's (faiss) | 25 | 25.271 | 0.22693 | ok |
+| 1000000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.849 | 0.22067 | ok |
+| 1000000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.605 | 0.22052 | ok |
 <!-- bench:end -->
 
 Points saillants de ces tableaux :
 
-- À N = 1 000 000 et k = 20 000, e-means sur CPU a pris 645 s, Lloyd (scikit-learn) 896 s, et
+- À N = 1 000 000 et k = 20 000, e-means sur CPU a pris 699 s, Lloyd (scikit-learn) 816 s, et
   Lloyd (faiss) n'a pas fini dans le budget de 1800 s (enregistré comme dépassement). e-means a la
   plus faible inertie par point dans chaque cellule avec N >= 10k où il a été comparé (à
   N = 1M, k = 20 000 face à Lloyd (scikit-learn), la seule référence qui a fini).
-- Lloyd (scikit-learn) est plus rapide que e-means sur CPU dans chaque cellule sauf N = 1M,
-  k = 20 000 (par exemple 17,2 s contre 26,5 s à N = 1M, k = 100). L'argument de e-means sur CPU est la qualité par
-  point, et la cellule à l'échelle du corpus ci-dessus.
+- À partir de N = 500, Lloyd (scikit-learn) est plus rapide que e-means sur CPU dans chaque
+  cellule sauf N = 1M, k = 20 000 (par exemple 19,9 s contre 27,7 s à N = 1M, k = 100).
+  L'argument de e-means sur CPU est la qualité par point, et la cellule à l'échelle du corpus
+  ci-dessus.
+- Sur GPU, e-means a pris 3,29 s (BF16 centré) à N = 1M, k = 20 000 ; voir
+  [Là où le GPU compte](#là-où-le-gpu-compte).
 - Réserve de parité : les moteurs font des quantités de travail différentes et les données sont
   synthétiques ; lisez les tableaux comme des mesures de ce dispositif, non comme un classement des
   algorithmes.
@@ -279,41 +287,41 @@ Points saillants de ces tableaux :
 **Contrôle sur données réelles.** Les données synthétiques trompent-elles ? Les mêmes moteurs ont
 tourné sur 10 000 paragraphes de livres du domaine public, avec embeddings `BAAI/bge-base-en-v1.5`
 (768 dimensions), N = 10 000. Verdict, selon un critère écrit avant l'exécution : **les données
-synthétiques trompent à k = 200 seulement.** À k = 200, l'ordre des moteurs par temps mural
-diffère (Lloyd (scikit-learn) < e-means < Lloyd (faiss) sur données réelles, contre
-Lloyd (faiss) < Lloyd (scikit-learn) < e-means en synthétique) et le rapport de temps
-e-means / Lloyd (faiss) passe de 2,72 à 0,96. À k = 100, l'ordre est le même sur les deux. Dans
-les deux régimes, e-means a la plus faible inertie par point sur les deux jeux de données. Une
-partie de l'écart à k = 200 peut venir du bruit de charge de l'hôte partagé. Discussion complète :
-[benchmarks/README.md](benchmarks/README.md) ; tous les tableaux, y compris données réelles, dédup
-GPU et latence : [benchmarks/RESULTS.md](benchmarks/RESULTS.md) ; enregistrements bruts dans
-`benchmarks/results/*.jsonl`.
+synthétiques trompent (selon le critère), dans les deux régimes de k.** À k = 200, l'ordre des
+moteurs par temps mural diffère (Lloyd (scikit-learn) < Lloyd (faiss) < e-means sur données
+réelles, contre Lloyd (faiss) < Lloyd (scikit-learn) < e-means en synthétique) et le rapport de
+temps e-means / Lloyd (faiss) passe de 3,91 à 1,19. À k = 100, l'ordre est le même sur les deux,
+mais le rapport passe de 3,64 à 1,64 (un facteur de 2,22, au-dessus du critère de 2x). Dans les
+deux régimes, e-means a la plus faible inertie par point sur les deux jeux de données. Ce sont des
+temps de quelques centaines de millisecondes sur un hôte partagé : une partie de l'écart peut venir
+de la charge, non des données. Discussion complète : [benchmarks/README.md](benchmarks/README.md) ;
+tous les tableaux, y compris données réelles, dédup GPU et latence :
+[benchmarks/RESULTS.md](benchmarks/RESULTS.md) ; enregistrements bruts dans
+`benchmarks/results/v1.1/*.jsonl`.
 
 Pour rafraîchir le tableau ci-dessus à partir des enregistrements versionnés :
 
 ```bash
 cd benchmarks
-uv run --frozen python report.py --in results/cpu.jsonl results/rocm.jsonl --readme ../README.fr.md
+uv run --frozen python report.py --in results/v1.1/cpu.jsonl results/v1.1/rocm.jsonl --readme ../README.fr.md
 ```
 
 ## Latence du rerank
 
 Le rerank de diversité ajoute un coût au moment de la requête. Mesuré avec le code même du plugin
-face à un TEI réel (`BAAI/bge-small-en-v1.5`) et au sidecar CPU, 20 appels chronométrés après 3
-échauffements :
+face à un TEI réel (`BAAI/bge-small-en-v1.5`) et au sidecar CPU sur emeans-core 0.2.5, 20 appels
+chronométrés après 3 échauffements :
 
-- **À 50 candidats, le reranker de diversité ajoute 874 ms (p50, cluster, top_n 3)** sur CPU :
-  840 ms d'embedding, 20 ms de sidecar, le reste est le flux lui-même. Une référence `embed only`
-  vaut 831 ms à 50 candidats ; presque tout le temps ajouté est donc l'appel d'embedding, non la
-  diversification ; l'étape sidecar reste entre 2,6 et 20,6 ms (p50) sur toute la grille (10 à 100
-  candidats). L'hôte était chargé (charge moyenne d'environ 10 à 12) : lisez ces valeurs comme une
-  borne haute.
-- **Via Dify** (test de récupération sur un Dify 1.20.0 local, CPU, petite base de connaissances) :
-  à top_k 3, le rerank de diversité ajoute 44,7 ms par rapport à l'absence de reranker,
-  `bge-reranker-base` seul ajoute 96,4 ms et le rerank de diversité enchaîné après bge ajoute
-  219,2 ms. À top_k 10, les valeurs sont 120,8 ms, 300,2 ms et 368,7 ms. Les lots sont minuscules
-  (4 et 11 chunks) : cela ne dit rien pour 50 ou 100 candidats, et les valeurs absolues incluent le
-  surcoût de l'outil de mesure.
+- **À 50 candidats, le reranker de diversité prend 1 083,5 ms (p50, cluster, top_n 3)** sur CPU :
+  1 069,1 ms d'embedding, 9,4 ms de sidecar, et les 5,1 ms restantes sont le flux lui-même. Une
+  référence `embed only` a pris 1 146,5 ms à 50 candidats dans la même exécution, plus que le total
+  du reranker : presque tout le temps est donc l'appel d'embedding, non la diversification ;
+  l'étape sidecar reste entre 3,0 et 15,8 ms (p50) sur toute la grille (10 à 100 candidats).
+  L'hôte était chargé (charge moyenne de 8,1 au début, 16,5 à la fin) : lisez ces valeurs comme
+  une borne haute.
+- **Via Dify** (test de récupération sur une pile Dify locale) : mesuré en v1.0 et non relancé en
+  v1.1, car il demande toute la pile Dify ; méthode et valeurs dans
+  [benchmarks/RESULTS.md, « v1.0 results (history) »](benchmarks/RESULTS.md#v10-results-history).
 
 Tableaux et méthode : [benchmarks/README.md](benchmarks/README.md), « Rerank latency ».
 
@@ -321,30 +329,35 @@ Tableaux et méthode : [benchmarks/README.md](benchmarks/README.md), « Rerank l
 
 **Les tailles par document et de rerank relèvent du CPU. Seuls les travaux à l'échelle du corpus
 profitent du GPU.** Mesuré sur un AMD Radeon RX 9060 XT (gfx1200, 16 Go), torch 2.14.0+rocm10.1.0,
-emeans-rocm 0.2.11 :
+emeans-core 0.2.5 et emeans-rocm 0.2.16 :
 
 | Travail | CPU mesuré | GPU mesuré | Verdict |
 |---|---|---|---|
-| Rerank, `/diversify` à 10 à 100 candidats | étape sidecar de 2,6 à 20,6 ms (p50) | pas sur le GPU (tourne sur CPU) | CPU ; l'embedding domine (184 à 1 708 ms au total) |
-| `/dedup` par document, 100 à 2 000 chunks | 3,1 ms (n = 100) à 49,4 ms (n = 2 000) par requête | dédup exacte 0,39x à n = 100, 1,01x à n = 1 000, 1,25x à n = 2 000 (d = 384) | CPU ; au plus environ 0,007 s à gagner |
-| `/cluster` par document, 100 à 2 000 chunks | 8,1 ms (n = 100) à 46,3 ms (n = 2 000) par requête | rien qui vaille la peine | CPU |
-| Dédup exacte, n = 20 000 | 0,640 s (d = 384), 0,811 s (d = 768) | 0,282 s, 0,300 s | GPU à partir d'environ ici (premier n qui économise plus de 0,1 s) |
-| Dédup exacte, n = 200 000 | 31,2 s (d = 384), 50,5 s (d = 768) | 4,89 s, 6,46 s (6,4x, 7,8x) | GPU |
-| Clustering e-means, N = 10 000, k = 200 | 0,374 s | 0,027 s (BF16 centré) | GPU, 13,6x |
-| Clustering e-means, N = 1 000 000, k = 20 000 | 645 s | 3,3 s (BF16 centré), 23,8 s (FP32) | GPU, environ 197x |
-
-Les lignes de dédup exacte ont été mesurées avec le code exact de la v1.0 ; la dédup exacte passe
-désormais par emeans-core sur le CPU et sur le GPU (voir [emeans-server/README.md](emeans-server/README.md)).
+| Rerank, `/diversify` à 10 à 100 candidats | étape sidecar de 3,0 à 15,8 ms (p50) | pas sur le GPU (tourne sur CPU) | CPU ; l'embedding domine (227,1 à 2 119,9 ms au total) |
+| `/dedup` par document, 100 à 2 000 chunks | temps de la fonction de dédup exacte de 1,29 ms (n = 100) à 14,1 ms (n = 2 000), d = 384 | dédup exacte 0,86x à n = 100, 1,75x à n = 1 000, 2,40x à n = 2 000 (d = 384) | CPU ; au plus 0,0082 s à gagner |
+| Dédup exacte, n = 20 000 | 0,653 s (d = 384), 0,926 s (d = 768) | 0,0867 s, 0,126 s | GPU à partir d'environ ici (premier n qui économise plus de 0,1 s) |
+| Dédup exacte, n = 200 000 | 64,0 s (d = 384), 87,8 s (d = 768) | 4,70 s, 6,74 s (13,6x, 13,0x) | GPU |
+| Clustering e-means, N = 10 000, k = 200 | 0,513 s | 0,028 s (BF16 centré) | GPU, 18,1x |
+| Clustering e-means, N = 1 000 000, k = 20 000 | 699 s | 3,29 s (BF16 centré), 23,8 s (FP32) | GPU, environ 212x |
 
 La dédup exacte sur GPU a donné la même liste conservée et la même table de suppressions que le
-CPU dans les 18 cellules mesurées (données à marge sûre ; les paires limites peuvent différer, voir
-plus haut). L'inertie par point du clustering GPU reste à moins de 0,005 de celle d'e-means sur
-CPU dans chaque cellule avec N >= 10k. Le pic de VRAM à N = 1M, k = 20 000 était de 4,34 Go (BF16
-centré). Sous environ 1 000 lignes, le GPU n'est pas plus rapide, et un processus à froid paie un
-surcoût au premier appel (un premier `/cluster` de 3 191 ms à n = 25 000 incluait la compilation
-des noyaux Triton ; c'est une valeur de test de fumée, pas un benchmark). Sources :
-`benchmarks/results/rocm.jsonl`, `gpu_dedup.jsonl`, `latency.jsonl`, `pipeline_sizes.jsonl`, et la
-section « GPU results » de [emeans-server/README.md](emeans-server/README.md).
+CPU dans les 18 cellules mesurées. L'inertie par point du clustering GPU reste à moins de 0,005 de
+celle d'e-means sur CPU dans chaque cellule avec N >= 10k. Le pic de VRAM à N = 1M, k = 20 000
+était de 4,14 Go (BF16 centré). À n = 100, le GPU n'est pas plus rapide, et un processus à froid
+paie un surcoût au premier appel (un premier `/cluster` de 4 046 ms à n = 20 000, k = 400 avec un
+cache Triton vide ; une mesure du sidecar, pas un benchmark). Le côté CPU des mesures de dédup a
+partagé l'hôte avec d'autres charges (charge moyenne jusqu'à 13,6) : lisez les accélérations comme
+une borne haute. Les temps de requête HTTP par document pour `/dedup` et `/cluster` ont été
+mesurés en v1.0 et non relancés en v1.1 ; ils sont dans
+[benchmarks/RESULTS.md, « v1.0 results (history) »](benchmarks/RESULTS.md#v10-results-history).
+
+La dédup hybride (`method: hybrid`, CPU seulement) est plus rapide que la dédup exacte sur CPU à
+partir d'environ 50 000 lignes (2,34 s contre 3,92 s à n = 50 000, d = 384), mais sur des données
+à faible contraste son rappel baisse avec n (0,935 à 21,5k lignes, 0,782 à 215k) : `method: auto`
+reste donc exact ; sur GPU, la dédup exacte est plus rapide encore. Sources :
+`benchmarks/results/v1.1/rocm.jsonl`, `gpu_dedup.jsonl`, `dedup_cpu.jsonl`, `gpu_recall.jsonl`,
+`latency.jsonl`, [sidecar-runs.md](benchmarks/results/v1.1/sidecar-runs.md), et la section
+« GPU results » de [emeans-server/README.md](emeans-server/README.md).
 
 ## CI
 
@@ -373,10 +386,11 @@ faites toujours tourner `emeans-server` vous-même.
 ## Attribution
 
 - **e-means** est (c) Meta Platforms, Inc. et ses affiliés, sous licence MIT. Article :
-  <https://arxiv.org/abs/2611.09501>. Le chemin CPU utilise `emeans-core`, qui fait tourner
-  `faiss.contrib.e_means` de `faiss-cpu`.
-- **emeans-rocm**, l'implémentation GPU utilisée par l'image ROCm, est du propriétaire de ce
-  dépôt.
+  <https://arxiv.org/abs/2611.09501>. Les deux chemins du sidecar utilisent `emeans-core` comme
+  moteur : sur CPU il fait tourner `faiss.contrib.e_means` de `faiss-cpu`, sur GPU AMD il fait
+  tourner `emeans-rocm`.
+- **emeans-core** et **emeans-rocm** (le backend GPU AMD d'emeans-core, utilisé par l'image ROCm)
+  sont du propriétaire de ce dépôt.
 - **Dify** est de LangGenius ; ce projet est une intégration indépendante.
 
 ## Licence

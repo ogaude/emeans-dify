@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="13">
   <title>emeans-dify architecture</title>
-  <desc>Dify calls two plugins; the plugins send vectors to the e-means sidecar and text only to the embedding endpoints you configure. An example script reads and disables chunks through the Dataset API.</desc>
+  <desc>Dify calls two plugins; the plugins send vectors to the e-means sidecar (engine: emeans-core, with emeans-rocm as its AMD GPU backend) and text only to the embedding endpoints you configure. An example script reads and disables chunks through the Dataset API.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#374151"/>
@@ -28,16 +28,18 @@
   <text x="486" y="84" font-size="11" fill="#111827">/livez  /health  /dedup  /cluster  /diversify</text>
   <rect x="490" y="100" width="210" height="150" rx="6" fill="#ffffff" stroke="#059669"/>
   <text x="595" y="124" text-anchor="middle" font-weight="bold" fill="#111827">CPU path (default)</text>
-  <text x="595" y="146" text-anchor="middle" font-size="12" fill="#111827">numpy, faiss</text>
-  <text x="595" y="164" text-anchor="middle" font-size="12" fill="#111827">faiss.contrib.e_means</text>
+  <text x="595" y="146" text-anchor="middle" font-size="12" fill="#111827">emeans-core</text>
+  <text x="595" y="164" text-anchor="middle" font-size="12" fill="#111827">faiss e-means (faiss-cpu)</text>
   <text x="595" y="188" text-anchor="middle" font-size="11" fill="#111827">runs everywhere,</text>
   <text x="595" y="204" text-anchor="middle" font-size="11" fill="#111827">also the fallback</text>
   <rect x="720" y="100" width="200" height="150" rx="6" fill="#ffffff" stroke="#059669" stroke-dasharray="6 3"/>
   <text x="820" y="124" text-anchor="middle" font-weight="bold" fill="#111827">GPU path (optional)</text>
-  <text x="820" y="146" text-anchor="middle" font-size="12" fill="#111827">torch ROCm, emeans-rocm</text>
-  <text x="820" y="170" text-anchor="middle" font-size="11" fill="#111827">exact /dedup and /cluster</text>
-  <text x="820" y="186" text-anchor="middle" font-size="11" fill="#111827">from EMEANS_GPU_MIN_N rows</text>
-  <text x="820" y="210" text-anchor="middle" font-size="11" fill="#111827">GPU error: CPU result</text>
+  <text x="820" y="146" text-anchor="middle" font-size="12" fill="#111827">emeans-core</text>
+  <text x="820" y="162" text-anchor="middle" font-size="11" fill="#111827">AMD backend: emeans-rocm</text>
+  <text x="820" y="176" text-anchor="middle" font-size="11" fill="#111827">on torch ROCm</text>
+  <text x="820" y="198" text-anchor="middle" font-size="11" fill="#111827">exact /dedup and /cluster</text>
+  <text x="820" y="212" text-anchor="middle" font-size="11" fill="#111827">from EMEANS_GPU_MIN_N rows</text>
+  <text x="820" y="234" text-anchor="middle" font-size="11" fill="#111827">GPU error: CPU result</text>
 
   <!-- Embedding endpoints -->
   <rect x="470" y="320" width="470" height="70" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
