@@ -223,6 +223,7 @@ def test_require_rocm_engine_accepts_core_labels():
         "emeans-rocm 0.2.16rc1",
         "emeans-rocm 0.2.16.dev0+g123",
         "emeans-rocm 1.0.post1",
+        "emeans-rocm 1!0.3.0",
         "emeans-rocm (source checkout)",
     ],
 )
@@ -232,7 +233,15 @@ def test_require_rocm_engine_accepts_pep440_labels(engine):
 
 @pytest.mark.parametrize(
     "engine",
-    ["emeans-rocm 1fork", "emeans-rocm 0.2.16)", "emeans-rocm", "emeans-rocm ", None],
+    [
+        "emeans-rocm 1fork",
+        "emeans-rocm !0.3.0",
+        "emeans-rocm 1!",
+        "emeans-rocm 0.2.16)",
+        "emeans-rocm",
+        "emeans-rocm ",
+        None,
+    ],
 )
 def test_require_rocm_engine_refuses_unanchored_labels(engine):
     with pytest.raises(engines.GpuFallbackRefused):

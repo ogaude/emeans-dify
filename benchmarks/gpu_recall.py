@@ -40,6 +40,7 @@ import os
 import sys
 import time
 import types
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -218,14 +219,16 @@ def _drop_stale_blockings(cache: Path, base: int, sha256: str) -> None:
 
 
 def check_blockings(cache: Path, bases: list[int]) -> list[str]:
-    """Problems with the complete cached GPU blockings: fitted on another corpus, wrong size, or
-    not an emeans-rocm rocm-triton fit. Only GPU_VARIANTS are checked, so the CPU variant, which
-    is never cached as a blocking, is exempt by construction."""
+    """Problems with the complete cached GPU blockings: fitted on another corpus, wrong size, not
+    an emeans-rocm rocm-triton fit, wrong backend or precision, or written by different block-gpu
+    runs. Only GPU_VARIANTS are checked, so the CPU variant, which is never cached as a blocking,
+    is exempt by construction."""
     problems = []
+    run_ids = set()
     for base in bases:
         _cpath, jpath, _epath = corpus_paths(cache, base)
         meta = json.loads(jpath.read_text())
-        for variant in GPU_VARIANTS:
+        for variant, precision in GPU_VARIANTS.items():
             npz, js = block_paths(cache, base, variant)
             if not js.is_file() or not npz.is_file():
                 continue
@@ -239,6 +242,27 @@ def check_blockings(cache: Path, bases: list[int]) -> list[str]:
                     engines.require_rocm_engine(block)
                 except engines.GpuFallbackRefused as exc:
                     problems.append(f"base={base} {variant}: {js} {exc}")
+                if block.get("backend") != "gpu":
+                    problems.append(
+                        f"base={base} {variant}: {js} ran on backend {block.get('backend')!r}, "
+                        "not gpu"
+                    )
+                if block.get("precision") != precision:
+                    problems.append(
+                        f"base={base} {variant}: {js} has precision {block.get('precision')!r}, "
+                        f"expected {precision!r}"
+                    )
+                if block.get("run_id"):
+                    run_ids.add(block["run_id"])
+                else:
+                    problems.append(
+                        f"base={base} {variant}: {js} has no run id (written by an older block-gpu)"
+                    )
+    if len(run_ids) > 1:
+        problems.append(
+            f"cached GPU blockings come from different block-gpu runs ({sorted(run_ids)}); "
+            "mixed stacks would share one table"
+        )
     return problems
 
 
@@ -358,6 +382,7 @@ def stage_block_gpu(args) -> int:
         "hip": torch.version.hip,
         "gpu": torch.cuda.get_device_name(0),
     }
+    run_id = uuid.uuid4().hex
     for base in bases:
         cpath, jpath, _ = corpus_paths(cache, base)
         x = np.ascontiguousarray(np.load(cpath)["x"], dtype=np.float32)
@@ -396,6 +421,7 @@ def stage_block_gpu(args) -> int:
                 "n": n,
                 "k": k,
                 "variant": variant,
+                "run_id": run_id,
                 "precision": res.precision,
                 "backend": res.backend,
                 "train_s": info["train_ns"] / 1e9,
@@ -407,6 +433,7 @@ def stage_block_gpu(args) -> int:
                 "versions": vers,
             }
             npz, js = block_paths(cache, base, variant)
+            _drop_variant(cache, base, variant)
             _save_npz(
                 npz,
                 labels=np.asarray(res.labels, dtype=np.int64),

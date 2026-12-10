@@ -118,9 +118,11 @@ uv run --frozen python report.py \
   `emeans-rocm` followed by its version or by `(source checkout)`), or on another rung than
   `rocm-triton` (emeans-core's `native` and `native-stock` rungs are refused) raises
   `GpuFallbackRefused` and the cell is recorded as `error`, never as a GPU row (`gpu_recall.py`
-  exits 3 and writes nothing for that variant). On a machine with a GPU but without a supported
-  emeans-rocm the GPU rows show `error (GpuFallbackRefused)`; machines without torch or without a
-  usable GPU record other error names.
+  exits 3, writes nothing for that variant and deletes that variant's older cached blocking).
+  `--stage score` in turn refuses cached blockings whose engine, rung, backend or precision are
+  wrong, or that come from different block-gpu runs, and asks to run block-gpu again. On a machine
+  with a GPU but without a supported emeans-rocm the GPU rows show `error (GpuFallbackRefused)`;
+  machines without torch or without a usable GPU record other error names.
 - The "Engine source" column of the tables is the e-means engine that emeans-core reports for each
   run (`extras.engine` in the records), shortened, for example with the `NumpyEmeans` suffix
   dropped. When the repeats of a cell ran on different engines, the distinct engines are joined

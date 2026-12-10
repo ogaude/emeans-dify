@@ -468,6 +468,101 @@ def test_recall_score_refuses_cached_wrong_engine(recall_cpu_run, tmp_path, fake
     assert not out.exists() or not _records(out)
 
 
+def _score_args(cache, out):
+    return ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+
+
+def _block_gpu(cache):
+    return gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)])
+
+
+def test_recall_block_gpu_crash_between_saves_leaves_no_stale_json(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch
+):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert _block_gpu(cache) == 0
+    first = next(iter(GPU_VARIANTS))
+
+    def boom(path, obj):
+        raise RuntimeError("crash between the saves")
+
+    monkeypatch.setattr(gpu_recall, "_save_json", boom)
+    with pytest.raises(RuntimeError):
+        _block_gpu(cache)
+    assert not (cache / f"block-{BASE}-{first}.json").exists()
+    assert gpu_recall.check_blockings(cache, [BASE]) == []
+
+
+@pytest.mark.parametrize(
+    "key, value, variant",
+    [("backend", "cpu", "core_gpu_fp32"), ("precision", "fp32", "core_gpu_bf16")],
+)
+def test_recall_score_refuses_cached_wrong_backend_or_precision(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch, capsys, key, value, variant
+):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert _block_gpu(cache) == 0
+    js = cache / f"block-{BASE}-{variant}.json"
+    meta = json.loads(js.read_text())
+    meta[key] = value
+    js.write_text(json.dumps(meta))
+    capsys.readouterr()
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    assert variant in capsys.readouterr().err
+
+
+def test_recall_block_gpu_stamps_one_run_id_per_invocation(
+    recall_cpu_run, tmp_path, fake_torch, monkeypatch
+):
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+
+    def ids():
+        return {
+            json.loads((cache / f"block-{BASE}-{v}.json").read_text()).get("run_id")
+            for v in GPU_VARIANTS
+        }
+
+    assert _block_gpu(cache) == 0
+    first = ids()
+    assert len(first) == 1 and all(first)
+    assert _block_gpu(cache) == 0
+    second = ids()
+    assert len(second) == 1 and all(second) and second != first
+
+
+def test_recall_score_refuses_mixed_run_ids(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                            capsys):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert _block_gpu(cache) == 0
+    js = cache / f"block-{BASE}-core_gpu_fp32.json"
+    meta = json.loads(js.read_text())
+    meta["run_id"] = "another-run"
+    js.write_text(json.dumps(meta))
+    capsys.readouterr()
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    err = capsys.readouterr().err
+    assert "different block-gpu runs" in err
+    assert "block-gpu again" in err
+
+
+def test_recall_score_refuses_block_without_run_id(recall_cpu_run, tmp_path, fake_torch,
+                                                   monkeypatch, capsys):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert _block_gpu(cache) == 0
+    js = cache / f"block-{BASE}-core_gpu_bf16.json"
+    meta = json.loads(js.read_text())
+    del meta["run_id"]
+    js.write_text(json.dumps(meta))
+    capsys.readouterr()
+    assert gpu_recall.main(_score_args(cache, tmp_path / "score.jsonl")) == 2
+    assert "no run id" in capsys.readouterr().err
+
+
 def test_recall_block_gpu_needs_corpus(tmp_path, fake_torch, monkeypatch):
     _patch_fit(monkeypatch)
     cache = tmp_path / "empty"

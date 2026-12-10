@@ -99,7 +99,7 @@ ROCM_TRITON_RUNG = "rocm-triton"
 # (importlib.metadata reports the dist's version as declared; emeans-rocm publishes normalized
 # versions) or "(source checkout)". Core never emits a bare "emeans-rocm".
 ROCM_ENGINE_RE = re.compile(
-    r"emeans-rocm (?:\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
+    r"emeans-rocm (?:(?:\d+!)?\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
     r"(?:\+[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?|\(source checkout\))"
 )
 
