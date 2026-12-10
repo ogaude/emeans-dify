@@ -253,10 +253,10 @@ What runs on the GPU, when `EMEANS_DEVICE` is not `cpu`, a GPU is usable and `n 
 - `/cluster` with `k < n`: emeans-core's `fit` with `bf16-centered`, which trains with the
   centered BF16 cast (`meta.quantizer: "bf16_centered"`, or the precision emeans-core fell back
   to), labels and similarities from emeans-core's FP32 assignment. `meta.engine` is
-  emeans-core's own label for the engine that ran the fit, as on the CPU, for example `"emeans-rocm <version>"`
-  when emeans-rocm ran it, else `"faiss.contrib.e_means (faiss <version>)"` for emeans-core's stock
-  GPU e-means. The `k >= n` shortcut (one row per
-  cluster) runs first and never reaches the GPU.
+  emeans-core's own label for the engine that ran the fit, as on the CPU, for example
+  `"emeans-rocm <version>"` when emeans-rocm ran it, else `"faiss.contrib.e_means (faiss
+  <version>)"` for emeans-core's stock GPU e-means. The `k >= n` shortcut (one row per cluster)
+  runs first and never reaches the GPU.
 
 Hybrid dedup (blocking clustering and per-row loop) and `/diversify` always run on CPU. The GPU
 path is a fast path, never a requirement: any GPU error returns the CPU result with
@@ -275,7 +275,9 @@ starts the cooldown).
 independent of n; it is `cpu` for `EMEANS_DEVICE=cpu`, an unusable GPU, or during a cooldown
 (`gpu.reason: "cooldown after GPU error"`). `meta.backend` on each response is what actually
 ran. `meta.versions` lists `emeans_core` (also in `/health` `engines`); when `meta.backend` is
-`rocm` or `cuda`, it also lists `torch` and `emeans_rocm`.
+`rocm` or `cuda`, it also lists `torch` and `emeans_rocm`. `/health` `api_version` (1) versions
+the request and response shape; label values such as `meta.engine` are free text and can change
+without a bump.
 
 ## ROCm image (AMD GPU)
 

@@ -20,7 +20,9 @@ class ClusterResult:
     train_ms: float = 0.0
     assign_ms: float = 0.0
     trained: bool = True  # False when k == n (one row per cluster, no e-means training)
-    # emeans-core's reported engine label on both paths ("none" when no e-means training ran).
+    # emeans-core's reported engine label ("none" when no e-means training ran). On the CPU path a
+    # fit that reports none falls back to backend_info's `cpu_engine`, so a trained run never has
+    # a null label.
     engine: str | None = None
     # Set by the GPU path only: the quantizer that ran.
     quantizer: str | None = None
@@ -85,5 +87,5 @@ def cluster(
         k=k,
         train_ms=out.info["train_ns"] / 1e6,
         assign_ms=out.info["assign_ns"] / 1e6,
-        engine=out.info.get("engine"),
+        engine=out.info.get("engine") or emeans_core.backend_info(include_gpu=False)["cpu_engine"],
     )

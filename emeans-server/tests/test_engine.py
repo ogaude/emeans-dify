@@ -240,3 +240,30 @@ def test_unknown_device_fails_at_startup(raw, monkeypatch):
     with pytest.raises(ValidationError) as e:
         Settings(api_key="k")
     assert "EMEANS_DEVICE must be 'cpu' or 'auto'" in str(e.value)
+
+
+@pytest.mark.parametrize("engine_info", [{}, {"engine": ""}, {"engine": None}])
+def test_cpu_cluster_engine_falls_back_to_core_label(monkeypatch, engine_info):
+    import dataclasses
+
+    import emeans_core
+    import numpy as np
+
+    from emeans_server.core.cluster import cluster
+
+    real = emeans_core.fit
+
+    def fit_without_engine(*args, **kwargs):
+        out = real(*args, **kwargs)
+        info = {key: val for key, val in out.info.items() if key != "engine"}
+        info.update(engine_info)
+        return dataclasses.replace(out, info=info)
+
+    monkeypatch.setattr(emeans_core, "fit", fit_without_engine)
+    x = np.random.default_rng(0).standard_normal((60, 8)).astype(np.float32)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    res = cluster(x, 4, seed=1, nepochs=2, unused_threshold=0.1)
+    assert res.trained
+    assert res.engine == emeans_core.backend_info(include_gpu=False)["cpu_engine"]
+    assert res.engine.startswith("faiss-cpu ")
+    assert res.engine.endswith(" NumpyEmeans")

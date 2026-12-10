@@ -230,6 +230,8 @@ def test_api_cluster_gpu_matches_function():
     assert m["quantizer"] == "bf16_centered"
     if rocm_version is not None:
         assert m["versions"]["emeans_rocm"] == rocm_version
+    else:
+        assert m["versions"]["emeans_rocm"] is None
     assert np.array_equal(np.asarray(b["labels"], dtype=np.int64), res.labels)
     cent = np.frombuffer(base64.b64decode(b["centroids"]["data"]), dtype="<f4").reshape(k, d)
     assert np.array_equal(cent, res.centroids)
