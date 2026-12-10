@@ -348,3 +348,18 @@ def test_rerun_dedup_and_recall_rows_show_latest_record_only():
     assert text.count("e-means (emeans-core, GPU, FP32) |") == 1
     assert "| 0.921 |" in text and "| 0.500 |" not in text
     assert "e-means (emeans-core, CPU) | 0.921 |" in text
+
+
+def test_footer_lists_every_seed_budget_and_generator():
+    a = _rec("emeans_cpu", 500, "size50", 10, "skipped")
+    b = _rec("emeans_cpu", 50, "size50", 1, "skipped", seed=99, budget_s=600.0, params={},
+             generator={"generator": "mix-v2"})  # fmt: skip
+    c = _rec("lloyd_faiss", 50, "size50", 1, "skipped", budget_s=1800.0, dataset="realset",
+             generator={"generator": "ignored"})  # fmt: skip
+    foot = report._footer([a, b, c])
+    assert "- Seed: 1234 / 99; dimension d = 768" in foot
+    assert '- Generator: {"generator": "mix-v1"} / {"generator": "mix-v2"}' in foot
+    assert "ignored" not in foot
+    assert "- Wall budget per cell: 1800 / 600 s" in foot
+    assert "- unused_threshold: 0.1" in foot
+    assert "- e-means epochs: 5; Lloyd's iterations: 25" in foot

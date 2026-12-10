@@ -439,18 +439,37 @@ def _footer(recs: list[dict], heading: str = "## Run details") -> str:
     if machines:
         lines.append(f"- Machine: {'; '.join(machines)}")
     if clustering:
-        first = clustering[0]
-        gen = first.get("generator", {})
-        params = first.get("params", {})
+
+        def every_value(get, fmt=str) -> str:
+            # Each distinct value across the cells, so a mixed run is not shown as the first one.
+            seen: list[str] = []
+            for r in clustering:
+                v = get(r)
+                if v is not None and fmt(v) not in seen:
+                    seen.append(fmt(v))
+            return " / ".join(seen) or "-"
+
+        def param(name):
+            return every_value(lambda r: (r.get("params") or {}).get(name))
+
+        synthetic = [r for r in clustering if _kind(r) == "latency"]
+        gens: list[str] = []
+        for r in synthetic:  # the generator describes the synthetic rows only
+            g = json.dumps(r.get("generator", {}))
+            if g not in gens:
+                gens.append(g)
         lines += [
-            f"- Seed: {first.get('seed')}; dimension d = {first.get('d')}",
-            f"- Generator: {json.dumps(gen)}",
-            f"- unused_threshold: {params.get('unused_threshold')}",
             (
-                f"- e-means epochs: {params.get('emeans_epochs')}; Lloyd's iterations: "
-                f"{params.get('lloyd_iters')}"
+                f"- Seed: {every_value(lambda r: r.get('seed'))}; dimension d = "
+                f"{every_value(lambda r: r.get('d'))}"
             ),
-            f"- Wall budget per cell: {_fmt_budget(first.get('budget_s', 0))} s",
+            *([f"- Generator: {' / '.join(gens)}"] if gens else []),
+            f"- unused_threshold: {param('unused_threshold')}",
+            (
+                f"- e-means epochs: {param('emeans_epochs')}; Lloyd's iterations: "
+                f"{param('lloyd_iters')}"
+            ),
+            (f"- Wall budget per cell: {every_value(lambda r: r.get('budget_s'), _fmt_budget)} s"),
             "",
             (
                 "Inertia per point is `1 - max cosine` to the unit-normalised centroids, measured "
