@@ -64,7 +64,9 @@ def test_core_cpu_engine_matches_sidecar_recipe():
     assert np.array_equal(res["centroids"], np.asarray(direct.centroids, dtype=np.float32))
 
 
-def _fake_gpu(monkeypatch, *, backend, precision):
+def _fake_gpu(monkeypatch, *, backend, precision, requested):
+    """A fake emeans_core.fit that returns `backend`/`precision` and checks the GPU arguments:
+    the engine must ask for the GPU in the `requested` precision with no CPU fallback."""
     torch = types.ModuleType("torch")
     torch.version = types.SimpleNamespace(hip="7.0.0-fake")
     torch.cuda = types.SimpleNamespace(
@@ -76,6 +78,14 @@ def _fake_gpu(monkeypatch, *, backend, precision):
     import emeans_core
 
     def fake_fit(x, k, **kw):
+        assert kw["device"] == "gpu"
+        assert kw["cpu_fallback"] is False
+        assert kw["precision"] == requested
+        assert kw["spherical"] is True
+        assert kw["init"] == "sample"
+        assert kw["nepochs"] == engines.EMEANS_EPOCHS == 5
+        assert kw["unused_threshold"] == engines.UNUSED_THRESHOLD == 0.1
+        assert kw["seed"] == 1
         return types.SimpleNamespace(
             centroids=np.zeros((k, x.shape[1]), dtype=np.float32),
             labels=np.zeros(len(x), dtype=np.int64),
@@ -99,7 +109,7 @@ def _fake_gpu(monkeypatch, *, backend, precision):
 
 
 def test_gpu_engine_rejects_precision_fallback(monkeypatch):
-    _fake_gpu(monkeypatch, backend="gpu", precision="fp32")
+    _fake_gpu(monkeypatch, backend="gpu", precision="fp32", requested="bf16-centered")
     with pytest.raises(RuntimeError, match="precision"):
         engines.run_engine(
             "emeans_core_gpu_bf16c", _unit_rows(), 10, seed=1, params=engines.default_params()
@@ -107,7 +117,7 @@ def test_gpu_engine_rejects_precision_fallback(monkeypatch):
 
 
 def test_gpu_engine_rejects_cpu_backend(monkeypatch):
-    _fake_gpu(monkeypatch, backend="cpu", precision="fp32")
+    _fake_gpu(monkeypatch, backend="cpu", precision="fp32", requested="fp32")
     with pytest.raises(RuntimeError, match="backend"):
         engines.run_engine(
             "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
@@ -115,7 +125,7 @@ def test_gpu_engine_rejects_cpu_backend(monkeypatch):
 
 
 def test_gpu_engine_extras_with_fake_fit(monkeypatch):
-    _fake_gpu(monkeypatch, backend="gpu", precision="bf16-centered")
+    _fake_gpu(monkeypatch, backend="gpu", precision="bf16-centered", requested="bf16-centered")
     res = engines.run_engine(
         "emeans_core_gpu_bf16c", _unit_rows(), 10, seed=1, params=engines.default_params()
     )
