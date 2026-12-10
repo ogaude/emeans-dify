@@ -180,6 +180,34 @@ def test_dedup_gpu_side_sha_mismatch(dedup_cpu_run, tmp_path, fake_torch, monkey
     assert not out.exists()
 
 
+def test_dedup_gpu_side_refuses_cpu_check(dedup_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                          capsys):  # fmt: skip
+    cache, cpu_out = dedup_cpu_run
+    _patch_gpu_report(monkeypatch, check_device="cpu")
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 3
+    assert "not the GPU" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_dedup_gpu_side_refuses_cpu_check_in_cell(dedup_cpu_run, tmp_path, fake_torch,
+                                                  monkeypatch):  # fmt: skip
+    """The warm-up ran on the GPU, a timed cell fell back: no record for that cell."""
+    cache, cpu_out = dedup_cpu_run
+    from emeans_server.core import gpu
+    from emeans_server.core.dedup import dedup_exact
+
+    def fake(x, threshold, block=1024, *, vram_fraction=0.5):
+        kept, dropped = dedup_exact(x, threshold, block)
+        dev = "cpu" if len(x) == 600 else "gpu"
+        return kept, dropped, {"check_device": dev, "check_fallback_code": None}
+
+    monkeypatch.setattr(gpu, "dedup_exact_gpu_report", fake)
+    out = tmp_path / "g.jsonl"
+    assert gpu_dedup.main(_gpu_args(cpu_out, cache, out)) == 3
+    assert [r["n"] for r in _records(out)] == [200]
+
+
 # --- gpu_recall.py --------------------------------------------------------------------------
 
 

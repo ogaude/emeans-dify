@@ -167,6 +167,14 @@ def test_dedup_null_speedup_renders_dash():
     )
 
 
+def test_dedup_cpu_check_is_not_shown_as_gpu_time():
+    rec = {**_gpu_dedup({"emeans-core": "0.2.5"}), "check_devices": ["cpu", "gpu"]}
+    text = "\n".join(report.render_dedup([rec]))
+    assert "| 0.210 (check ran on cpu/gpu) | - |" in text
+    ok = {**_gpu_dedup({"emeans-core": "0.2.5"}), "check_devices": ["gpu"]}
+    assert "| 0.210 | 2.52x |" in "\n".join(report.render_dedup([ok]))
+
+
 def test_resumed_cell_shows_latest_record_only():
     err = _rec("emeans_cpu", 500, "size50", 10, "error", error="exit1")
     ok = _rec("emeans_cpu", 500, "size50", 10, "ok", iterations=5, wall_s_median=0.1,

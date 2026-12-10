@@ -12,6 +12,8 @@ The work is split in two processes so the GPU process holds the GPU only for GPU
   scripts/gpu_idle_check.sh first): checks every requested (n, d) has a CPU record, a data file
   whose sha256 matches and a decision file before torch is imported, then times
   `dedup_exact_gpu_report` on the cached data and compares it with the cached CPU decisions.
+  If a duplicate check reports that it ran on the CPU (emeans-core redoes a failed GPU check on
+  the CPU), it stops with exit 3 and writes no record for that cell.
 
 Both sides run the sidecar's own functions, which run on emeans-core (its GPU path drives
 emeans-rocm on AMD). The data is a seeded clustered unit-norm corpus with injected
@@ -229,6 +231,15 @@ def check_gpu_inputs(args) -> tuple[dict, list[str]]:
     return refs, problems
 
 
+def _refuse_cpu_check(n: int, d: int, devices: set[str]) -> int:
+    print(
+        f"error: n={n} d={d}: duplicate check ran on {sorted(devices)}, not the GPU; "
+        "stopping, nothing written for this cell",
+        file=sys.stderr,
+    )
+    return 3
+
+
 def run_gpu(args) -> int:
     refs, problems = check_gpu_inputs(args)
     if problems:
@@ -247,7 +258,14 @@ def run_gpu(args) -> int:
         "gpu": torch.cuda.get_device_name(0),
     }
     info = machine.machine_info()
-    dedup_exact_gpu_report(make_data(2000, 384), THRESHOLD)
+    warm = dedup_exact_gpu_report(make_data(2000, 384), THRESHOLD)[2]
+    if warm.get("check_device") != "gpu":
+        print(
+            f"error: warm-up duplicate check ran on {warm.get('check_device')}, not the GPU; "
+            "stopping, nothing written",
+            file=sys.stderr,
+        )
+        return 3
     for n, d in _grid(args):
         ref = refs[(n, d)]
         x = np.load(data_path(cache, n, d))
@@ -262,8 +280,14 @@ def run_gpu(args) -> int:
 
         torch.cuda.reset_peak_memory_stats()
         _gpu()
+        if devices != {"gpu"}:
+            return _refuse_cpu_check(n, d, devices)
         torch.cuda.reset_peak_memory_stats()
         gpu_s, (gk, gd) = _median_time(_gpu, reps)
+        if devices != {"gpu"}:
+            # emeans-core redoes a GPU duplicate check that fails once started on the CPU, even
+            # with cpu_fallback=False; that time must not be recorded as a GPU time.
+            return _refuse_cpu_check(n, d, devices)
         alloc = int(torch.cuda.max_memory_allocated())
         reserved = int(torch.cuda.max_memory_reserved())
         same_kept = ck == gk

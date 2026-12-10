@@ -263,9 +263,14 @@ def render_dedup(recs: list[dict]) -> list[str]:
             if r["identical_kept"] and r["identical_dropped"]
             else (f"no ({r['differing_rows']} rows differ)")
         )
+        gpu_s, speedup = f"{r['gpu_exact_s']:.3f}", _speedup(r.get("speedup"))
+        checks = r.get("check_devices")
+        if checks is not None and checks != ["gpu"]:
+            # A duplicate check redone on the CPU: the time is not a GPU time.
+            gpu_s, speedup = f"{gpu_s} (check ran on {'/'.join(checks)})", "-"
         out.append(
-            f"| {r['d']} | {r['n']} | {r['cpu_exact_s']:.3f} | {r['gpu_exact_s']:.3f} | "
-            f"{_speedup(r.get('speedup'))} | {r['cpu_drops']} / {r['gpu_drops']} | {same} | "
+            f"| {r['d']} | {r['n']} | {r['cpu_exact_s']:.3f} | {gpu_s} | "
+            f"{speedup} | {r['cpu_drops']} / {r['gpu_drops']} | {same} | "
             f"{_gb(r['gpu_peak_allocated_bytes'])} / {_gb(r['gpu_peak_reserved_bytes'])} |"
         )
     return [*out, ""]

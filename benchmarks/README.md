@@ -61,8 +61,9 @@ HIP_VISIBLE_DEVICES= ROCR_VISIBLE_DEVICES= CUDA_VISIBLE_DEVICES= \
 ```
 
 The GPU dedup side and the GPU recall stage check the cached data (presence and sha256) before they
-import torch, and a GPU fit that ran on the CPU or in another precision stops the stage without
-writing a record. Use the same `--cache`, `--sizes`, `--dims` and `--bases` as the CPU run (the
+import torch. A GPU fit that ran on the CPU or in another precision, or a GPU duplicate check that
+emeans-core redid on the CPU, stops the step with exit status 3 without writing a record for that
+cell. Use the same `--cache`, `--sizes`, `--dims` and `--bases` as the CPU run (the
 defaults match).
 
 Useful `run.py` flags: `--n` (default `50,500,10000,100000,1000000`), `--k-regimes size50,fixed100`,
