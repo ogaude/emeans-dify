@@ -110,7 +110,7 @@ def fake_cluster(rows: list[list[float]], k: int | None, target: int | None) -> 
         "centroids": {},
         "meta": {
             "backend": "cpu",
-            "engine": "faiss.contrib.e_means.NumpyEmeans" if trained else "none",
+            "engine": "faiss-cpu 1.16.0 NumpyEmeans" if trained else "none",
             "trained": trained,
         },
     }
