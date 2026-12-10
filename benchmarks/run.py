@@ -92,6 +92,22 @@ def _run_repeat(python: str, spec: dict, budget: float) -> dict:
         return {"status": "error", "error": "bad_output"}
 
 
+class _PreRepeatFailed(Exception):
+    """The --pre-repeat command exited non-zero; the run stops without recording the cell."""
+
+    def __init__(self, code: int):
+        super().__init__(code)
+        self.code = code
+
+
+def _pre_repeat(cmd: str | None) -> None:
+    if not cmd:
+        return
+    rc = subprocess.run(cmd, shell=True, check=False).returncode
+    if rc != 0:
+        raise _PreRepeatFailed(rc)
+
+
 def run_cell(args, engine: str, n: int, regime: str, base: dict) -> dict:
     k = k_for(regime, n)
     key = cell_key(args.dataset, engine, n, regime, k, args.d, args.seed)
@@ -134,6 +150,7 @@ def run_cell(args, engine: str, n: int, regime: str, base: dict) -> dict:
             "key": key,
             "params": params,
         }
+        _pre_repeat(args.pre_repeat)
         try:
             res = _run_repeat(args.python, spec, args.budget)
         except subprocess.TimeoutExpired:
@@ -187,6 +204,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--resume", action="store_true")
     p.add_argument("--python", default=sys.executable)
     p.add_argument("--pre-cell", default=None)
+    p.add_argument(
+        "--pre-repeat",
+        default=None,
+        help="shell command run before each repeat process of a cell that trains; "
+        "a non-zero exit aborts the run (exit 2) without recording the cell",
+    )
+    p.add_argument(
+        "--stop-on-error",
+        action="store_true",
+        help="stop the grid (exit 3) after the first cell whose status is error or timeout",
+    )
     p.add_argument("--tag", default="")
     return p.parse_args(argv)
 
@@ -210,12 +238,22 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"pre-cell command failed (exit {rc}); aborting run", file=sys.stderr)
                         return 2
                 t0 = time.perf_counter()
-                rec = run_cell(args, engine, n, regime, base)
+                try:
+                    rec = run_cell(args, engine, n, regime, base)
+                except _PreRepeatFailed as exc:
+                    print(
+                        f"pre-repeat command failed (exit {exc.code}); aborting run",
+                        file=sys.stderr,
+                    )
+                    return 2
                 _append(out, rec)
                 print(
                     f"{key}: {rec['status']} ({time.perf_counter() - t0:.1f}s)",
                     flush=True,
                 )
+                if args.stop_on_error and rec["status"] in ("error", "timeout"):
+                    print(f"stop-on-error: {key} {rec['status']}; stopping grid", file=sys.stderr)
+                    return 3
     return 0
 
 

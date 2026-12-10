@@ -1,6 +1,7 @@
 """Clustering engines under test. Every engine returns unit-agnostic float32 centroids; quality
-is scored by the shared scorer outside the engine. torch and emeans_rocm are imported lazily so
-the CPU environment never needs them."""
+is scored by the shared scorer outside the engine. e-means runs through emeans_core.fit on the CPU
+and on the GPU (emeans-core picks its AMD backend itself; this module never imports emeans_rocm).
+torch is imported lazily, for the GPU keys only, so the CPU environment never needs it."""
 
 from __future__ import annotations
 
@@ -10,11 +11,11 @@ import time
 import numpy as np
 
 ENGINES = (
-    "emeans_cpu",
+    "emeans_core_cpu",
     "lloyd_sklearn",
     "lloyd_faiss",
-    "emeans_rocm_bf16c",
-    "emeans_rocm_fp32",
+    "emeans_core_gpu_bf16c",
+    "emeans_core_gpu_fp32",
 )
 TEST_ENGINES = ("_sleep",)
 
@@ -29,29 +30,6 @@ def default_params() -> dict:
         "lloyd_iters": LLOYD_ITERS,
         "unused_threshold": UNUSED_THRESHOLD,
         "spherical": True,
-    }
-
-
-def _emeans_cpu(x, k, seed, params):
-    from faiss.contrib.e_means import NumpyEmeans
-
-    d = x.shape[1]
-    em = NumpyEmeans(
-        d,
-        k,
-        nepochs=params["emeans_epochs"],
-        seed=seed,
-        spherical=True,
-        unused_threshold=params["unused_threshold"],
-    )
-    t0 = time.perf_counter()
-    em.train(x)
-    train_s = time.perf_counter() - t0
-    return {
-        "centroids": np.ascontiguousarray(em.centroids, dtype=np.float32),
-        "train_s": train_s,
-        "iterations": params["emeans_epochs"],
-        "extras": {"unused_threshold": params["unused_threshold"]},
     }
 
 
@@ -103,50 +81,64 @@ def _lloyd_faiss(x, k, seed, params):
     }
 
 
-def _emeans_rocm(x, k, seed, params, centered_bf16: bool):
-    import torch
-    from emeans_rocm import QuantizedEmeans
-    from emeans_rocm.quantizer import CastQuantizer
+GPU_PRECISION = {"emeans_core_gpu_bf16c": "bf16-centered", "emeans_core_gpu_fp32": "fp32"}
+QUANTIZER_NAME = {"bf16-centered": "bf16_centered", "fp32": "fp32"}
 
-    d = x.shape[1]
-    t0 = time.perf_counter()
-    xg = torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)).to("cuda")
-    torch.cuda.synchronize()
-    h2d_s = time.perf_counter() - t0
 
-    quantizer = None
-    if centered_bf16:
-        quantizer = CastQuantizer(d, torch.bfloat16, center=True)
-        quantizer.train(xg[:100_000])
-        quantizer.to(xg.device)
-    em = QuantizedEmeans(
-        d,
-        k,
-        nepochs=params["emeans_epochs"],
-        seed=seed,
-        spherical=True,
-        unused_threshold=params["unused_threshold"],
-        quantizer=quantizer,
-    )
-    torch.cuda.synchronize()
-    t1 = time.perf_counter()
-    em.train(xg)
-    torch.cuda.synchronize()
-    train_s = time.perf_counter() - t1
-    centroids = em.centroids  # same accessor as the sidecar's cluster_gpu and gpu_recall.py
-    cents = centroids.detach().float().cpu().numpy() if hasattr(centroids, "detach") else centroids
+def _emeans_core(x, k, seed, params, *, device, precision):
+    """e-means through emeans_core.fit with the sidecar's recipe. GPU runs refuse any fallback:
+    a run that did not happen on the GPU in the requested precision raises instead of producing a
+    mislabelled record."""
+    import emeans_core
+
+    kwargs = {
+        "spherical": True,
+        "init": "sample",
+        "nepochs": params["emeans_epochs"],
+        "seed": seed,
+        "unused_threshold": params["unused_threshold"],
+        "device": device,
+    }
+    torch = None
+    if device == "gpu":
+        import torch
+
+        kwargs["precision"] = precision
+        kwargs["cpu_fallback"] = False
+        torch.cuda.reset_peak_memory_stats()
+    out = emeans_core.fit(np.ascontiguousarray(x, dtype=np.float32), k, **kwargs)
+    info = out.info
+    if device == "gpu":
+        if out.backend != "gpu":
+            raise RuntimeError(f"backend mismatch: requested gpu, ran {out.backend}")
+        if out.precision != precision:
+            raise RuntimeError(f"precision mismatch: requested {precision}, ran {out.precision}")
+    extras = {
+        "unused_threshold": params["unused_threshold"],
+        "backend": out.backend,
+        "precision": out.precision,
+        "engine": info.get("engine"),
+        "backend_detail": info.get("backend_detail"),
+        "rung": info.get("rung"),
+        "assign_s": (info.get("assign_ns") or 0) / 1e9,
+    }
+    if device == "gpu":
+        extras.update(
+            {
+                "h2d_s": (info.get("transfer_ns") or 0) / 1e9,
+                "gpu": info.get("device_name"),
+                "hip": torch.version.hip,
+                "emeans_rocm_version": info.get("emeans_rocm_version"),
+                "memory_estimate_bytes": info.get("memory_estimate_bytes"),
+                "quantizer": QUANTIZER_NAME[precision],
+                "peak_mem_bytes": int(torch.cuda.max_memory_allocated()),
+            }
+        )
     return {
-        "centroids": np.ascontiguousarray(cents, dtype=np.float32),
-        "train_s": train_s,
+        "centroids": np.ascontiguousarray(out.centroids, dtype=np.float32),
+        "train_s": info["train_ns"] / 1e9,
         "iterations": params["emeans_epochs"],
-        "extras": {
-            "h2d_s": h2d_s,
-            "gpu": torch.cuda.get_device_name(0),
-            "hip": torch.version.hip,
-            "peak_mem_bytes": int(torch.cuda.max_memory_allocated()),
-            "quantizer": "bf16_centered" if centered_bf16 else "fp32",
-            "unused_threshold": params["unused_threshold"],
-        },
+        "extras": extras,
     }
 
 
@@ -162,16 +154,14 @@ def _sleep(x, k, seed, params):
 
 def run_engine(name: str, x: np.ndarray, k: int, *, seed: int, params: dict) -> dict:
     """Train `name` on x with k clusters. Returns centroids, train_s, iterations, extras."""
-    if name == "emeans_cpu":
-        return _emeans_cpu(x, k, seed, params)
+    if name == "emeans_core_cpu":
+        return _emeans_core(x, k, seed, params, device="cpu", precision="fp32")
     if name == "lloyd_sklearn":
         return _lloyd_sklearn(x, k, seed, params)
     if name == "lloyd_faiss":
         return _lloyd_faiss(x, k, seed, params)
-    if name == "emeans_rocm_bf16c":
-        return _emeans_rocm(x, k, seed, params, centered_bf16=True)
-    if name == "emeans_rocm_fp32":
-        return _emeans_rocm(x, k, seed, params, centered_bf16=False)
+    if name in GPU_PRECISION:
+        return _emeans_core(x, k, seed, params, device="gpu", precision=GPU_PRECISION[name])
     if name == "_sleep":
         return _sleep(x, k, seed, params)
     raise ValueError(f"unknown engine: {name}")

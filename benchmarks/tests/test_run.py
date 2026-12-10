@@ -27,7 +27,9 @@ def test_k_ge_n_skipped_without_subprocess(tmp_path, monkeypatch):
 
     monkeypatch.setattr(run, "_run_repeat", boom)
     out = tmp_path / "o.jsonl"
-    run.main(["--engines", "emeans_cpu", "--n", "50", "--k-regimes", "fixed100", "--out", str(out)])
+    run.main(
+        ["--engines", "emeans_core_cpu", "--n", "50", "--k-regimes", "fixed100", "--out", str(out)]
+    )
     (rec,) = _read(out)
     assert rec["status"] == "skipped"
     assert rec["reason"] == "k >= N"
@@ -35,7 +37,16 @@ def test_k_ge_n_skipped_without_subprocess(tmp_path, monkeypatch):
 
 def test_resume_skips_done(tmp_path, monkeypatch):
     out = tmp_path / "o.jsonl"
-    argv = ["--engines", "emeans_cpu", "--n", "50", "--k-regimes", "fixed100", "--out", str(out)]
+    argv = [
+        "--engines",
+        "emeans_core_cpu",
+        "--n",
+        "50",
+        "--k-regimes",
+        "fixed100",
+        "--out",
+        str(out),
+    ]
     run.main(argv)
     run.main([*argv, "--resume"])
     assert len(_read(out)) == 1
@@ -46,7 +57,7 @@ def test_resume_skips_done(tmp_path, monkeypatch):
 def test_real_cell_record(tmp_path):
     out = tmp_path / "o.jsonl"
     run.main(
-        ["--engines", "emeans_cpu", "--n", "500", "--k-regimes", "size50", "--budget", "300",
+        ["--engines", "emeans_core_cpu", "--n", "500", "--k-regimes", "size50", "--budget", "300",
          "--out", str(out)]
     )  # fmt: skip
     (rec,) = _read(out)
@@ -69,7 +80,7 @@ def test_real_cell_record(tmp_path):
 def test_pre_cell_failure_aborts(tmp_path):
     out = tmp_path / "o.jsonl"
     rc = run.main(
-        ["--engines", "emeans_cpu", "--n", "500", "--k-regimes", "size50", "--pre-cell", "false",
+        ["--engines", "emeans_core_cpu", "--n", "500", "--k-regimes", "size50", "--pre-cell", "false",
          "--out", str(out)]
     )  # fmt: skip
     assert rc == 2
@@ -78,7 +89,7 @@ def test_pre_cell_failure_aborts(tmp_path):
 
 def test_resume_retries_error_cells_and_ignores_truncated_line(tmp_path, capsys):
     out = tmp_path / "o.jsonl"
-    key_err = run.cell_key("synthetic", "emeans_cpu", 50, "fixed100", 100, 768, 1234)
+    key_err = run.cell_key("synthetic", "emeans_core_cpu", 50, "fixed100", 100, 768, 1234)
     key_ok = run.cell_key("synthetic", "lloyd_faiss", 50, "fixed100", 100, 768, 1234)
     out.write_text(
         json.dumps({"key": key_err, "status": "error", "error": "exit1"})
@@ -108,3 +119,76 @@ def test_run_repeat_survives_garbled_child_output(monkeypatch, stdout, expected)
 
     monkeypatch.setattr(run.subprocess, "run", fake_run)
     assert run._run_repeat("python", {}, 5.0) == expected
+
+
+def test_pre_repeat_failure_aborts_before_any_repeat(tmp_path, monkeypatch):
+    def boom(*a, **kw):
+        raise AssertionError("repeat launched")
+
+    monkeypatch.setattr(run, "_run_repeat", boom)
+    out = tmp_path / "o.jsonl"
+    rc = run.main(
+        ["--engines", "emeans_core_cpu", "--n", "500", "--k-regimes", "size50",
+         "--pre-repeat", "false", "--out", str(out)]
+    )  # fmt: skip
+    assert rc == 2
+    assert not out.exists()
+
+
+def test_pre_repeat_runs_once_per_repeat(tmp_path):
+    out = tmp_path / "o.jsonl"
+    log = tmp_path / "log"
+    rc = run.main(
+        ["--engines", "emeans_core_cpu", "--n", "500", "--k-regimes", "size50",
+         "--repeats", "3", "--budget", "300", "--pre-repeat", f"echo x >> {log}",
+         "--out", str(out)]
+    )  # fmt: skip
+    assert rc == 0
+    assert len(log.read_text().splitlines()) == 3
+    (rec,) = _read(out)
+    assert rec["status"] == "ok"
+    assert rec["versions"]["emeans-core"]
+    assert "emeans-rocm" in rec["versions"]
+
+
+def test_pre_repeat_not_run_for_skipped_or_resumed_cells(tmp_path, monkeypatch):
+    log = tmp_path / "log"
+    out = tmp_path / "o.jsonl"
+    skipped = ["--engines", "emeans_core_cpu", "--n", "50", "--k-regimes", "fixed100",
+               "--pre-repeat", f"echo x >> {log}", "--out", str(out)]  # fmt: skip
+    assert run.main(skipped) == 0
+    assert not log.exists()
+
+    def fake_repeat(python, spec, budget):
+        raise AssertionError("repeat launched")
+
+    key = run.cell_key("synthetic", "emeans_core_cpu", 500, "size50", 10, 768, 1234)
+    out.write_text(json.dumps({"key": key, "status": "ok"}) + "\n")
+    monkeypatch.setattr(run, "_run_repeat", fake_repeat)
+    resumed = ["--engines", "emeans_core_cpu", "--n", "500", "--k-regimes", "size50",
+               "--pre-repeat", f"echo x >> {log}", "--out", str(out), "--resume"]  # fmt: skip
+    assert run.main(resumed) == 0
+    assert not log.exists()
+
+
+def test_stop_on_error_stops_after_first_failed_cell(tmp_path):
+    out = tmp_path / "o.jsonl"
+    rc = run.main(
+        ["--engines", "_sleep", "--n", "500,1000", "--k-regimes", "size50", "--budget", "1",
+         "--stop-on-error", "--out", str(out)]
+    )  # fmt: skip
+    assert rc == 3
+    (rec,) = _read(out)
+    assert rec["status"] == "timeout"
+
+
+def test_grid_continues_after_error_without_stop_on_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "_run_repeat", lambda *a: {"status": "error", "error": "exit1"})
+    out = tmp_path / "o.jsonl"
+    rc = run.main(
+        ["--engines", "emeans_core_cpu", "--n", "500,1000", "--k-regimes", "size50",
+         "--out", str(out)]
+    )  # fmt: skip
+    assert rc == 0
+    recs = _read(out)
+    assert [r["status"] for r in recs] == ["error", "error"]

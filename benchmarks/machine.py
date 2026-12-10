@@ -9,7 +9,9 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-PACKAGES = ("faiss-cpu", "numpy", "scikit-learn", "emeans-rocm", "torch")
+PACKAGES = ("faiss-cpu", "numpy", "scikit-learn", "emeans-core", "emeans-rocm", "torch")
+# Always recorded (None when not installed): every record names the engine and its AMD backend.
+ALWAYS = ("emeans-core", "emeans-rocm")
 
 
 def _cpu_model() -> str:
@@ -69,7 +71,8 @@ def versions() -> dict:
         try:
             out[pkg] = metadata.version(pkg)
         except metadata.PackageNotFoundError:
-            continue
+            if pkg in ALWAYS:
+                out[pkg] = None
     if "torch" in sys.modules:
         out["torch_hip"] = getattr(sys.modules["torch"].version, "hip", None)
     return out

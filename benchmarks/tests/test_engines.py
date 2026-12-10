@@ -1,0 +1,136 @@
+import sys
+import types
+
+import numpy as np
+import pytest
+
+import engines
+import machine
+
+
+def _unit_rows(n=500, d=32, seed=0):
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal((n, d)).astype(np.float32)
+    return x / np.linalg.norm(x, axis=1, keepdims=True)
+
+
+def test_engine_keys():
+    assert engines.ENGINES == (
+        "emeans_core_cpu",
+        "lloyd_sklearn",
+        "lloyd_faiss",
+        "emeans_core_gpu_bf16c",
+        "emeans_core_gpu_fp32",
+    )
+
+
+@pytest.mark.parametrize("name", ["emeans_cpu", "emeans_rocm_bf16c", "emeans_rocm_fp32"])
+def test_v1_engine_keys_rejected(name):
+    with pytest.raises(ValueError):
+        engines.run_engine(name, _unit_rows(), 10, seed=1, params=engines.default_params())
+
+
+def test_core_cpu_engine_result():
+    x = _unit_rows()
+    res = engines.run_engine("emeans_core_cpu", x, 10, seed=1, params=engines.default_params())
+    c = res["centroids"]
+    assert c.dtype == np.float32
+    assert c.shape == (10, 32)
+    assert res["iterations"] == 5
+    assert res["train_s"] > 0
+    ex = res["extras"]
+    assert ex["unused_threshold"] == 0.1
+    assert ex["backend"] == "cpu"
+    assert ex["precision"] == "fp32"
+    assert isinstance(ex["engine"], str)
+    assert "assign_s" in ex
+
+
+def test_core_cpu_engine_matches_sidecar_recipe():
+    import emeans_core
+
+    x = _unit_rows()
+    res = engines.run_engine("emeans_core_cpu", x, 10, seed=7, params=engines.default_params())
+    direct = emeans_core.fit(
+        x,
+        10,
+        spherical=True,
+        device="cpu",
+        init="sample",
+        nepochs=5,
+        seed=7,
+        unused_threshold=0.1,
+    )
+    assert np.array_equal(res["centroids"], np.asarray(direct.centroids, dtype=np.float32))
+
+
+def _fake_gpu(monkeypatch, *, backend, precision):
+    torch = types.ModuleType("torch")
+    torch.version = types.SimpleNamespace(hip="7.0.0-fake")
+    torch.cuda = types.SimpleNamespace(
+        reset_peak_memory_stats=lambda *a, **k: None,
+        max_memory_allocated=lambda *a, **k: 123,
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+    import emeans_core
+
+    def fake_fit(x, k, **kw):
+        return types.SimpleNamespace(
+            centroids=np.zeros((k, x.shape[1]), dtype=np.float32),
+            labels=np.zeros(len(x), dtype=np.int64),
+            backend=backend,
+            precision=precision,
+            info={
+                "train_ns": 1_000_000,
+                "transfer_ns": 2_000,
+                "assign_ns": 3_000,
+                "backend_detail": "gpu-triton" if backend == "gpu" else "cpu",
+                "device_name": "Fake GPU",
+                "engine": "emeans-rocm 0.0.0",
+                "rung": "rocm-triton",
+                "emeans_rocm_version": "0.0.0",
+                "memory_estimate_bytes": 456,
+                "fallback_code": None if backend == "gpu" else "no_gpu",
+            },
+        )
+
+    monkeypatch.setattr(emeans_core, "fit", fake_fit)
+
+
+def test_gpu_engine_rejects_precision_fallback(monkeypatch):
+    _fake_gpu(monkeypatch, backend="gpu", precision="fp32")
+    with pytest.raises(RuntimeError, match="precision"):
+        engines.run_engine(
+            "emeans_core_gpu_bf16c", _unit_rows(), 10, seed=1, params=engines.default_params()
+        )
+
+
+def test_gpu_engine_rejects_cpu_backend(monkeypatch):
+    _fake_gpu(monkeypatch, backend="cpu", precision="fp32")
+    with pytest.raises(RuntimeError, match="backend"):
+        engines.run_engine(
+            "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
+        )
+
+
+def test_gpu_engine_extras_with_fake_fit(monkeypatch):
+    _fake_gpu(monkeypatch, backend="gpu", precision="bf16-centered")
+    res = engines.run_engine(
+        "emeans_core_gpu_bf16c", _unit_rows(), 10, seed=1, params=engines.default_params()
+    )
+    ex = res["extras"]
+    assert res["train_s"] == pytest.approx(1e-3)
+    assert ex["gpu"] == "Fake GPU"
+    assert ex["hip"] == "7.0.0-fake"
+    assert ex["quantizer"] == "bf16_centered"
+    assert ex["peak_mem_bytes"] == 123
+    assert ex["h2d_s"] == pytest.approx(2e-6)
+    assert ex["memory_estimate_bytes"] == 456
+
+
+def test_versions_name_core_and_rocm():
+    v = machine.versions()
+    assert isinstance(v["emeans-core"], str)
+    assert "emeans-rocm" in v
+    assert v["emeans-rocm"] is None

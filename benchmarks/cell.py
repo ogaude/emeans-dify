@@ -32,7 +32,7 @@ def _warmup(spec: dict, x: np.ndarray) -> None:
     if name.startswith("_"):
         return
     n, k = len(x), spec["k"]
-    if name.startswith("emeans_rocm"):
+    if name.startswith("emeans_core_gpu"):
         rows = min(n, max(4096, 2 * k))
         wk = k
     else:
