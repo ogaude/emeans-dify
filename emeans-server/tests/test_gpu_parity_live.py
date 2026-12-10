@@ -221,10 +221,15 @@ def test_api_cluster_gpu_matches_function():
         x, k, seed=1234, nepochs=5, unused_threshold=0.1, vram_fraction=s.gpu_vram_fraction
     )
     m = b["meta"]
+    try:
+        rocm_version = importlib.metadata.version("emeans-rocm")
+    except importlib.metadata.PackageNotFoundError:
+        rocm_version = None  # a source checkout of emeans-rocm has no dist metadata
     assert m["backend"] == "rocm"
-    assert m["engine"] == f"emeans-rocm {importlib.metadata.version('emeans-rocm')}"
+    assert m["engine"] == f"emeans-rocm {rocm_version or '(source checkout)'}"
     assert m["quantizer"] == "bf16_centered"
-    assert m["versions"]["emeans_rocm"] == importlib.metadata.version("emeans-rocm")
+    if rocm_version is not None:
+        assert m["versions"]["emeans_rocm"] == rocm_version
     assert np.array_equal(np.asarray(b["labels"], dtype=np.int64), res.labels)
     cent = np.frombuffer(base64.b64decode(b["centroids"]["data"]), dtype="<f4").reshape(k, d)
     assert np.array_equal(cent, res.centroids)

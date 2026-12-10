@@ -478,14 +478,38 @@ def test_cluster_core_error_falls_back_with_cooldown(clustered, rocm, monkeypatc
     assert len(calls) == 1  # cooldown: the second request does not try the GPU
 
 
-def test_core_stock_gpu_engine_label_format():
-    """The stock GPU engine label emeans-core reports, and core_engine_label (the string the fakes
-    use) must both match it, so a change of format in a new pinned core fails here."""
+def _core_default_gpu_label(monkeypatch, rocm, version):
+    """Core's GPU engine label for a chosen default engine, read through the public backend_info.
+    emeans-core has no public way to choose the default GPU engine without a GPU or an installed
+    emeans-rocm, so the cached `default_engine` entry of the private `_backend._cache` (a
+    `(is_rocm, version)` tuple that `_backend._default_engine` reads) is set here. This is the only
+    place the sidecar tests touch a private emeans-core name: if a new pinned core moves or renames
+    it, this helper fails first and the fix belongs here only. monkeypatch restores the cache."""
     from emeans_core import _backend
 
-    label = _backend.gpu_engine_source("faiss")
+    monkeypatch.setitem(_backend._cache, "default_engine", (rocm, version))
+    return emeans_core.backend_info(include_gpu=False)["gpu_engine"]
+
+
+def test_core_stock_gpu_engine_label_format(monkeypatch):
+    """The stock GPU engine label emeans-core reports, and core_engine_label (the string the fakes
+    use) must both match it, so a change of format in a new pinned core fails here."""
+    label = _core_default_gpu_label(monkeypatch, False, None)
     assert label == f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
     assert label == core_engine_label(None)
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("0.2.16", "emeans-rocm 0.2.16"), (None, "emeans-rocm (source checkout)")],
+)
+def test_core_rocm_gpu_engine_label_format(monkeypatch, version, expected):
+    """The emeans-rocm GPU engine label emeans-core reports, with and without dist metadata, and
+    core_engine_label for the version case, so a format change in a new pinned core fails here."""
+    label = _core_default_gpu_label(monkeypatch, True, version)
+    assert label == expected
+    if version is not None:
+        assert label == core_engine_label(version)
 
 
 def test_core_cpu_engine_label_format():
@@ -498,17 +522,6 @@ def test_core_cpu_engine_label_format():
         x, 3, device="cpu", spherical=True, init="sample", nepochs=1, seed=1, unused_threshold=0.1
     )
     assert out.info["engine"] == core_cpu_engine_label()
-
-
-@pytest.mark.parametrize("engine", [None, "faiss"])
-def test_core_gpu_engine_label_is_nonempty(engine):
-    """meta.engine copies emeans-core's GPU info["engine"], which is gpu_engine_source(...).
-    This fails if a pinned core makes it empty or non-string: the rocm source when emeans-rocm is
-    installed, the stock source otherwise (neither needs a GPU, the function imports nothing)."""
-    from emeans_core import _backend
-
-    label = _backend.gpu_engine_source(engine)
-    assert isinstance(label, str) and label.strip()
 
 
 @pytest.mark.parametrize(
