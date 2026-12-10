@@ -327,7 +327,7 @@ def _patch_fit(monkeypatch, *, backend="gpu", precision=None, engine="emeans-roc
                rung="rocm-triton"):  # fmt: skip
     import emeans_core
 
-    real = emeans_core.fit
+    real = getattr(emeans_core.fit, "real", emeans_core.fit)
 
     def fake_fit(x, k, **kw):
         res = real(x, k, spherical=True, device="cpu", init="sample", nepochs=kw["nepochs"],
@@ -349,6 +349,7 @@ def _patch_fit(monkeypatch, *, backend="gpu", precision=None, engine="emeans-roc
             },
         )
 
+    fake_fit.real = real
     monkeypatch.setattr(emeans_core, "fit", fake_fit)
 
 
@@ -419,6 +420,52 @@ def test_recall_block_gpu_refuses_wrong_engine(recall_cpu_run, tmp_path, fake_to
     args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
     assert gpu_recall.main(args) == 3
     assert not list(cache.glob("block-*"))
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"backend": "cpu"},
+        {"engine": "faiss.contrib.e_means (faiss 1.16.0)", "rung": "native-stock"},
+    ],
+)
+def test_recall_block_gpu_refusal_removes_older_pair(recall_cpu_run, tmp_path, fake_torch,
+                                                     monkeypatch, kw):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
+    _patch_fit(monkeypatch)
+    assert gpu_recall.main(args) == 0
+    first, *others = GPU_VARIANTS
+    _patch_fit(monkeypatch, **kw)
+    assert gpu_recall.main(args) == 3
+    assert not (cache / f"block-{BASE}-{first}.json").exists()
+    assert not (cache / f"block-{BASE}-{first}.npz").exists()
+    for v in others:
+        assert (cache / f"block-{BASE}-{v}.json").is_file()
+        assert (cache / f"block-{BASE}-{v}.npz").is_file()
+
+
+@pytest.mark.parametrize("key, value", [("engine", "faiss.contrib.e_means (faiss 1.16.0)"),
+                                        ("rung", "native")])  # fmt: skip
+def test_recall_score_refuses_cached_wrong_engine(recall_cpu_run, tmp_path, fake_torch,
+                                                  monkeypatch, capsys, key, value):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert (
+        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
+    )
+    js = cache / f"block-{BASE}-core_gpu_fp32.json"
+    meta = json.loads(js.read_text())
+    meta[key] = value
+    js.write_text(json.dumps(meta))
+    capsys.readouterr()
+    out = tmp_path / "score.jsonl"
+    args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 2
+    err = capsys.readouterr().err
+    assert "core_gpu_fp32" in err
+    assert "emeans-rocm" in err or "rocm-triton" in err
+    assert not out.exists() or not _records(out)
 
 
 def test_recall_block_gpu_needs_corpus(tmp_path, fake_torch, monkeypatch):

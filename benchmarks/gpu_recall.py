@@ -1,4 +1,4 @@
-"""Hybrid-blocking recall on the low-contrast corpus, on emeans-core: CPU blocking against GPU blocking.
+"""Hybrid-blocking recall on the low-contrast corpus, on emeans-core: CPU against GPU blocking.
 
 The corpus is the `make_low_contrast` generator of emeans-server/tests/test_dedup_recall.py,
 loaded by file path. Blocking is e-means through emeans-core (the sidecar's CPU `cluster`, or
@@ -15,10 +15,13 @@ Three stages, so the GPU process holds the GPU only for the GPU fits:
 - `--stage block-gpu` (a ROCm interpreter; the GPU must be idle, run scripts/gpu_idle_check.sh
   first): checks the corpus caches before torch is imported, then fits each GPU variant
   (`core_gpu_bf16`, `core_gpu_bf16_centered`, `core_gpu_fp32`) and caches labels and centroids.
-  A fit that ran on the CPU or in another precision stops the stage (exit 3) without writing.
+  A fit that ran on the CPU, in another precision, on another engine than emeans-rocm or on
+  another rung than rocm-triton stops the stage (exit 3), writes nothing for that variant and
+  removes that variant's older cached pair.
 - `--stage score` (CPU only): dedup and recall for every cached GPU blocking; one record each.
-  It refuses (exit 2, nothing scored) a blocking whose `corpus_sha256` is not the corpus's, and
-  `--stage cpu` removes the blockings of a base whose corpus it regenerated differently.
+  It refuses (exit 2, nothing scored) a blocking whose `corpus_sha256` is not the corpus's or
+  whose cached engine/rung is not emeans-rocm/rocm-triton, and `--stage cpu` removes the
+  blockings of a base whose corpus it regenerated differently.
 
 Cache layout (`--cache`, `<base>` being the --bases value; every file is written to a temporary
 name and renamed): `corpus-<base>.npz` (`x`, `pairs`) and `corpus-<base>.json` (n, n_pairs,
@@ -196,20 +199,28 @@ def _append(out: Path, rec: dict) -> None:
         fh.write(("\n" if torn else "") + json.dumps(rec) + "\n")
 
 
+def _drop_variant(cache: Path, base: int, variant: str) -> None:
+    """Remove a variant's cached blocking pair, the json first: a json means a complete pair."""
+    npz, js = block_paths(cache, base, variant)
+    js.unlink(missing_ok=True)
+    npz.unlink(missing_ok=True)
+
+
 def _drop_stale_blockings(cache: Path, base: int, sha256: str) -> None:
     """Remove cached GPU blockings of `base` that were fitted on another corpus."""
     for variant in GPU_VARIANTS:
-        npz, js = block_paths(cache, base, variant)
+        _npz, js = block_paths(cache, base, variant)
         stale = not js.is_file()
         if js.is_file():
             stale = json.loads(js.read_text()).get("corpus_sha256") != sha256
         if stale:
-            js.unlink(missing_ok=True)  # the json first: a json means a complete pair
-            npz.unlink(missing_ok=True)
+            _drop_variant(cache, base, variant)
 
 
 def check_blockings(cache: Path, bases: list[int]) -> list[str]:
-    """Problems with the complete cached GPU blockings: fitted on another corpus, or wrong size."""
+    """Problems with the complete cached GPU blockings: fitted on another corpus, wrong size, or
+    not an emeans-rocm rocm-triton fit. Only GPU_VARIANTS are checked, so the CPU variant, which
+    is never cached as a blocking, is exempt by construction."""
     problems = []
     for base in bases:
         _cpath, jpath, _epath = corpus_paths(cache, base)
@@ -218,10 +229,16 @@ def check_blockings(cache: Path, bases: list[int]) -> list[str]:
             npz, js = block_paths(cache, base, variant)
             if not js.is_file() or not npz.is_file():
                 continue
-            if json.loads(js.read_text()).get("corpus_sha256") != meta.get("sha256"):
+            block = json.loads(js.read_text())
+            if block.get("corpus_sha256") != meta.get("sha256"):
                 problems.append(f"base={base} {variant}: {js} was fitted on another corpus")
             elif len(np.load(npz)["labels"]) != meta["n"]:
                 problems.append(f"base={base} {variant}: {npz} has not {meta['n']} labels")
+            else:
+                try:
+                    engines.require_rocm_engine(block)
+                except engines.GpuFallbackRefused as exc:
+                    problems.append(f"base={base} {variant}: {js} {exc}")
     return problems
 
 
@@ -357,18 +374,21 @@ def stage_block_gpu(args) -> int:
             if res.backend != "gpu" or res.precision != precision:
                 print(
                     f"error: base={base} {variant}: requested gpu/{precision}, ran "
-                    f"{res.backend}/{res.precision}; stopping, nothing written for this variant",
+                    f"{res.backend}/{res.precision}; stopping, nothing written and the older "
+                    "cached blocking removed for this variant",
                     file=sys.stderr,
                 )
+                _drop_variant(cache, base, variant)
                 return 3
             try:
                 engines.require_rocm_engine(res.info)
             except engines.GpuFallbackRefused as exc:
                 print(
-                    f"error: base={base} {variant}: {exc}; stopping, "
-                    "nothing written for this variant",
+                    f"error: base={base} {variant}: {exc}; stopping, nothing written and the "
+                    "older cached blocking removed for this variant",
                     file=sys.stderr,
                 )
+                _drop_variant(cache, base, variant)
                 return 3
             info = res.info
             meta = {

@@ -1,7 +1,8 @@
 """Clustering engines under test. Every engine returns unit-agnostic float32 centroids; quality
 is scored by the shared scorer outside the engine. e-means runs through emeans_core.fit on the CPU
 and on the GPU (emeans-core picks the GPU engine itself and the GPU keys accept only runs that
-emeans-core reports as emeans-rocm; this module never imports emeans_rocm).
+emeans-core reports as emeans-rocm on the rocm-triton rung; its `native` and `native-stock` rungs
+are refused; this module never imports emeans_rocm).
 torch is imported lazily, for the GPU keys only, so the CPU environment never needs it."""
 
 from __future__ import annotations
@@ -85,8 +86,8 @@ def _lloyd_faiss(x, k, seed, params):
 
 class GpuFallbackRefused(RuntimeError):
     """A GPU engine whose fit ran on another backend, in another precision, on another engine
-    than emeans-rocm or on another rung than rocm-triton. cell.py records the class name only, so the cell reads
-    `error (GpuFallbackRefused)` rather than a generic error."""
+    than emeans-rocm or on another rung than rocm-triton. cell.py records the class name only,
+    so the cell reads `error (GpuFallbackRefused)` rather than a generic error."""
 
 
 GPU_PRECISION = {"emeans_core_gpu_bf16c": "bf16-centered", "emeans_core_gpu_fp32": "fp32"}
@@ -94,9 +95,13 @@ QUANTIZER_NAME = {"bf16-centered": "bf16_centered", "fp32": "fp32"}
 # emeans-core's tuned emeans-rocm rung (its `_select.ROCM_TRITON_RUNG`), kept local because core
 # does not export it.
 ROCM_TRITON_RUNG = "rocm-triton"
-# Exact form of core's gpu_engine_source: f"emeans-rocm {version or '(source checkout)'}". Core
-# never emits a bare "emeans-rocm".
-ROCM_ENGINE_RE = re.compile(r"emeans-rocm (?:\d\S*|\(source checkout\))")
+# Core's gpu_engine_source label: "emeans-rocm" plus a normalized PEP 440 version
+# (importlib.metadata reports the dist's version as declared; emeans-rocm publishes normalized
+# versions) or "(source checkout)". Core never emits a bare "emeans-rocm".
+ROCM_ENGINE_RE = re.compile(
+    r"emeans-rocm (?:\d+(?:\.\d+)*(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
+    r"(?:\+[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?|\(source checkout\))"
+)
 
 
 def require_rocm_engine(info: dict) -> None:
@@ -114,8 +119,9 @@ def require_rocm_engine(info: dict) -> None:
 
 def _emeans_core(x, k, seed, params, *, device, precision):
     """e-means through emeans_core.fit with the sidecar's recipe. GPU runs refuse any fallback:
-    a run that did not happen on the GPU in the requested precision raises instead of producing a
-    mislabelled record."""
+    a run that did not happen on the GPU in the requested precision, or that ran on another engine
+    than emeans-rocm or another rung than rocm-triton, raises GpuFallbackRefused instead of
+    producing a mislabelled record."""
     import emeans_core
 
     kwargs = {
