@@ -205,6 +205,28 @@ def _status_cell(rec: dict) -> str:
     return s
 
 
+def _short_engine(s: str) -> str:
+    """Engine string as emeans-core reports it, without the implementation suffix."""
+    if s.startswith("faiss-cpu ") and s.endswith(" NumpyEmeans"):
+        return s[: -len(" NumpyEmeans")]
+    if s.startswith("faiss.contrib.e_means (faiss ") and s.endswith(")"):
+        return "faiss e_means " + s[len("faiss.contrib.e_means (faiss ") : -1]
+    return s
+
+
+def _engine_source(rec: dict) -> str:
+    """Distinct engines the repeats of a record ran on, first seen first, or '-' when unknown."""
+    seen: list[str] = []
+    for rep in rec.get("repeats") or []:
+        extras = rep.get("extras") if isinstance(rep, dict) else None
+        engine = extras.get("engine") if isinstance(extras, dict) else None
+        if engine and isinstance(engine, str):
+            short = _short_engine(engine)
+            if short not in seen:
+                seen.append(short)
+    return " / ".join(seen) if seen else "-"
+
+
 def _row(rec: dict) -> str:
     ok = rec["status"] == "ok"
     iters = str(rec["iterations"]) if ok else "-"
@@ -212,15 +234,15 @@ def _row(rec: dict) -> str:
     inertia = f"{rec['inertia_per_point']:.5f}" if ok else "-"
     label = LABELS.get(rec["engine"], rec["engine"])
     return (
-        f"| {rec['n']} | {rec['k']} | {label} | {iters} | {wall} | {inertia} | "
+        f"| {rec['n']} | {rec['k']} | {label} | {_engine_source(rec) if ok else '-'} | {iters} | {wall} | {inertia} | "
         f"{_status_cell(rec)} |"
     )
 
 
 def _table(recs: list[dict]) -> list[str]:
     head = [
-        "| N | k | Engine | Iterations | Wall s (median) | Inertia per point | Status |",
-        "|---:|---:|---|---:|---:|---:|---|",
+        "| N | k | Engine | Engine source | Iterations | Wall s (median) | Inertia per point | Status |",
+        "|---:|---:|---|---|---:|---:|---:|---|",
     ]
 
     def order(r):

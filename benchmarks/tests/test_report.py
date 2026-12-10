@@ -363,3 +363,42 @@ def test_footer_lists_every_seed_budget_and_generator():
     assert "- Wall budget per cell: 1800 / 600 s" in foot
     assert "- unused_threshold: 0.1" in foot
     assert "- e-means epochs: 5; Lloyd's iterations: 25" in foot
+
+
+def test_short_engine():
+    assert report._short_engine("emeans-rocm 0.2.16") == "emeans-rocm 0.2.16"
+    assert report._short_engine("faiss-cpu 1.16.0 NumpyEmeans") == "faiss-cpu 1.16.0"
+    assert report._short_engine("faiss.contrib.e_means (faiss 1.16.0)") == "faiss e_means 1.16.0"
+    assert report._short_engine("something else") == "something else"
+
+
+def _reps(*engines):
+    return [{"extras": {"engine": e} if e else {}} for e in engines]
+
+
+def test_engine_source_values():
+    assert report._engine_source({}) == "-"
+    assert report._engine_source({"repeats": []}) == "-"
+    assert report._engine_source({"repeats": [{"extras": None}, "x", {"extras": {}}]}) == "-"
+    one = {"repeats": _reps("emeans-rocm 0.2.16", "emeans-rocm 0.2.16")}
+    assert report._engine_source(one) == "emeans-rocm 0.2.16"
+    mixed = {"repeats": _reps("emeans-rocm 0.2.16", "faiss-cpu 1.16.0 NumpyEmeans", None)}
+    assert report._engine_source(mixed) == "emeans-rocm 0.2.16 / faiss-cpu 1.16.0"
+
+
+def test_engine_source_column_rendering():
+    ok = _rec("emeans_core_gpu_fp32", 500, "size50", 10, "ok", iterations=5, wall_s_median=0.1,
+              inertia_per_point=0.4, repeats=_reps("emeans-rocm 0.2.16"))  # fmt: skip
+    assert "| emeans-rocm 0.2.16 |" in report._row(ok)
+    lloyd = _rec("lloyd_sklearn", 500, "size50", 10, "ok", iterations=5, wall_s_median=0.1,
+                 inertia_per_point=0.4)  # fmt: skip
+    assert "| - | 5 |" in report._row(lloyd)
+    for status in ("skipped", "timeout", "error"):
+        row = report._row(_rec("emeans_cpu", 500, "size50", 10, status, error="E"))
+        assert "| - | - | - | - |" in row
+    head = report._table([ok])[:2]
+    assert head[0] == (
+        "| N | k | Engine | Engine source | Iterations | Wall s (median) | Inertia per point "
+        "| Status |"
+    )
+    assert head[1] == "|---:|---:|---|---|---:|---:|---:|---|"
