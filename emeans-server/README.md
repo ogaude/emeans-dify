@@ -252,9 +252,10 @@ What runs on the GPU, when `EMEANS_DEVICE` is not `cpu`, a GPU is usable and `n 
 - `/cluster` with `k < n`: emeans-core's `fit` with `bf16-centered`, which trains with the
   centered BF16 cast (`meta.quantizer: "bf16_centered"`, or the precision emeans-core fell back
   to), labels and similarities from emeans-core's FP32 assignment. `meta.engine` is
-  `"emeans_rocm.QuantizedEmeans"` when emeans-rocm ran the fit, else the name of emeans-core's
-  stock GPU e-means (`"faiss.contrib.e_means.QuantizedEmeans"`). The `k >= n` shortcut (one row
-  per cluster) runs first and never reaches the GPU.
+  emeans-core's own label for the engine that ran the fit, for example `"emeans-rocm <version>"`
+  when emeans-rocm ran it, else `"faiss.contrib.e_means (faiss <version>)"` for emeans-core's stock
+  GPU e-means. The `k >= n` shortcut (one row per
+  cluster) runs first and never reaches the GPU.
 
 Hybrid dedup (blocking clustering and per-row loop) and `/diversify` always run on CPU. The GPU
 path is a fast path, never a requirement: any GPU error returns the CPU result with

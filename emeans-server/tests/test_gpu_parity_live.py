@@ -222,7 +222,7 @@ def test_api_cluster_gpu_matches_function():
     )
     m = b["meta"]
     assert m["backend"] == "rocm"
-    assert m["engine"] == "emeans_rocm.QuantizedEmeans"
+    assert m["engine"].startswith("emeans-rocm")
     assert m["quantizer"] == "bf16_centered"
     assert m["versions"]["emeans_rocm"] == importlib.metadata.version("emeans-rocm")
     assert np.array_equal(np.asarray(b["labels"], dtype=np.int64), res.labels)
