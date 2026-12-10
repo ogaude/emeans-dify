@@ -84,8 +84,8 @@ def _lloyd_faiss(x, k, seed, params):
 
 class GpuFallbackRefused(RuntimeError):
     """A GPU engine whose fit ran on another backend, in another precision or on another engine
-    than emeans-rocm. cell.py records the
-    class name only, so the cell reads `error (GpuFallbackRefused)` rather than a generic error."""
+    than emeans-rocm. cell.py records the class name only, so the cell reads
+    `error (GpuFallbackRefused)` rather than a generic error."""
 
 
 GPU_PRECISION = {"emeans_core_gpu_bf16c": "bf16-centered", "emeans_core_gpu_fp32": "fp32"}
@@ -124,7 +124,10 @@ def _emeans_core(x, k, seed, params, *, device, precision):
                 f"precision mismatch: requested {precision}, ran {out.precision}"
             )
         engine = info.get("engine")
-        if not (isinstance(engine, str) and engine.startswith(ROCM_ENGINE_PREFIX)):
+        if not (
+            isinstance(engine, str)
+            and (engine == ROCM_ENGINE_PREFIX or engine.startswith(ROCM_ENGINE_PREFIX + " "))
+        ):
             raise GpuFallbackRefused(f"engine mismatch: expected emeans-rocm, ran {engine!r}")
     extras = {
         "unused_threshold": params["unused_threshold"],

@@ -207,6 +207,30 @@ def test_gpu_key_accepts_rocm_engine_on_native_rung(monkeypatch):
     assert res["extras"]["rung"] == "native"
 
 
+@pytest.mark.parametrize("engine", ["emeans-rocm-fork 1.0", "emeans-rocmX"])
+def test_gpu_key_refuses_lookalike_engine(monkeypatch, engine):
+    _fake_gpu(
+        monkeypatch, backend="gpu", precision="fp32", requested="fp32", engine=engine,
+        rung="native", rocm_version=None,
+    )  # fmt: skip
+    with pytest.raises(engines.GpuFallbackRefused, match="engine"):
+        engines.run_engine(
+            "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
+        )
+
+
+def test_gpu_key_accepts_rocm_source_checkout_engine(monkeypatch):
+    label = "emeans-rocm (source checkout)"
+    _fake_gpu(
+        monkeypatch, backend="gpu", precision="fp32", requested="fp32", engine=label,
+        rung="native", rocm_version=None,
+    )  # fmt: skip
+    res = engines.run_engine(
+        "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
+    )
+    assert res["extras"]["engine"] == label
+
+
 def test_cell_records_stock_engine_refusal(monkeypatch, capsys):
     import json
 
