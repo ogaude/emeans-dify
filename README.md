@@ -187,7 +187,9 @@ to 25 Lloyd's iterations; the iteration column shows the count), so it is not a 
 iteration. Measured with emeans-core 0.2.5 and emeans-rocm 0.2.16 on an Intel Core Ultra 5 225
 (10 threads) and an AMD Radeon RX 9060 XT; the host was shared with unrelated workloads, and the
 CPU grids started at a load average of about 1 and ended at 10 to 12, so timings under about 1 s
-are noisy.
+are noisy. The Engine source column gives the e-means engine that emeans-core reported for each
+run, shortened; a dash means that none was reported (Lloyd's engines report none) or that the cell
+did not run to completion.
 
 <!-- bench:start -->
 ### Latency on synthetic data
