@@ -419,7 +419,8 @@ def assert_same_json(a, b, tol, path="$"):
     if isinstance(a, dict):
         assert isinstance(b, dict) and a.keys() == b.keys(), path
         for key in a:
-            if key != "timings_ms":
+            # meta.engine is emeans-core's own label now; the v1.0 reference leaves it unset.
+            if key != "timings_ms" and f"{path}.{key}" != "$.meta.engine":
                 assert_same_json(a[key], b[key], tol, f"{path}.{key}")
     elif isinstance(a, list):
         assert isinstance(b, list) and len(a) == len(b), path

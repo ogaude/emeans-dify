@@ -96,7 +96,7 @@ def test_k_clamped():
 def test_trained_meta_when_k_below_n():
     r = client().post("/cluster", json={"vectors": b64(blobs()), "k": 3}, headers=AUTH)
     m = r.json()["meta"]
-    assert m["trained"] is True and m["engine"] == "faiss.contrib.e_means.NumpyEmeans"
+    assert m["trained"] is True and m["engine"] == f"faiss-cpu {version('faiss-cpu')} NumpyEmeans"
 
 
 def test_requires_key():

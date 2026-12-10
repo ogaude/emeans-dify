@@ -171,7 +171,8 @@ Exactly one of `k` and `target_cluster_size` must be given. The response has `k`
 `sizes`, `centroids` (wire format) and `meta` (backend, engine, `trained`, `spherical: true`, seed,
 nepochs, `unused_threshold`, `timings_ms`, versions). When `k` (after clamping) equals n, no
 e-means training runs: each row is its own cluster, `meta.trained` is `false` and `meta.engine`
-is `"none"`.
+is `"none"`. Otherwise `meta.engine` is emeans-core's own label for the engine that ran the fit,
+on CPU and GPU alike, for example `"faiss-cpu <version> NumpyEmeans"` on the CPU.
 
 `POST /diversify` body:
 
@@ -252,7 +253,7 @@ What runs on the GPU, when `EMEANS_DEVICE` is not `cpu`, a GPU is usable and `n 
 - `/cluster` with `k < n`: emeans-core's `fit` with `bf16-centered`, which trains with the
   centered BF16 cast (`meta.quantizer: "bf16_centered"`, or the precision emeans-core fell back
   to), labels and similarities from emeans-core's FP32 assignment. `meta.engine` is
-  emeans-core's own label for the engine that ran the fit, for example `"emeans-rocm <version>"`
+  emeans-core's own label for the engine that ran the fit, as on the CPU, for example `"emeans-rocm <version>"`
   when emeans-rocm ran it, else `"faiss.contrib.e_means (faiss <version>)"` for emeans-core's stock
   GPU e-means. The `k >= n` shortcut (one row per
   cluster) runs first and never reaches the GPU.

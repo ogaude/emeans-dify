@@ -20,9 +20,10 @@ class ClusterResult:
     train_ms: float = 0.0
     assign_ms: float = 0.0
     trained: bool = True  # False when k == n (one row per cluster, no e-means training)
-    # Set by the GPU path only: the quantizer and engine that ran (the CPU meta does not use them).
-    quantizer: str | None = None
+    # emeans-core's reported engine label on both paths ("none" when no e-means training ran).
     engine: str | None = None
+    # Set by the GPU path only: the quantizer that ran.
+    quantizer: str | None = None
 
 
 def resolve_k(n: int, k: int | None, target_cluster_size: int | None) -> int:
@@ -63,6 +64,7 @@ def cluster(
             k=k,
             assign_ms=(time.perf_counter() - t0) * 1000,
             trained=False,
+            engine="none",
         )
     out = emeans_core.fit(
         x,
@@ -83,4 +85,5 @@ def cluster(
         k=k,
         train_ms=out.info["train_ns"] / 1e6,
         assign_ms=out.info["assign_ns"] / 1e6,
+        engine=out.info.get("engine"),
     )

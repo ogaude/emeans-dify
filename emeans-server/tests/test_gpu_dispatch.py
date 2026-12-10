@@ -175,7 +175,7 @@ def test_cluster_gpu_error_falls_back(clustered, rocm, monkeypatch):
     assert r.status_code == 200
     m = r.json()["meta"]
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_error"
-    assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans"
+    assert m["engine"] == core_cpu_engine_label()
     assert_cpu_answer(r.json(), x, 5)
     post_cluster(c, x, k=5)
     assert len(calls) == 1
@@ -207,7 +207,7 @@ def test_cluster_vram_pressure_falls_back_without_cooldown(clustered, rocm, monk
     b = post_cluster(c, x, k=5).json()
     m = b["meta"]
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
-    assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans"
+    assert m["engine"] == core_cpu_engine_label()
     assert_cpu_answer(b, x, 5)
     post_cluster(c, x, k=5)
     assert len(calls) == 2  # no cooldown: the GPU is tried again
@@ -344,6 +344,11 @@ def core_engine_label(rocm_version):
     return f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
 
 
+def core_cpu_engine_label():
+    """The `info["engine"]` string emeans-core reports for a CPU fit."""
+    return f"faiss-cpu {importlib.metadata.version('faiss-cpu')} NumpyEmeans"
+
+
 def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_version="0.2.16"):
     """Replace emeans_core.fit for GPU calls only; CPU calls (the fallback) reach the real one.
 
@@ -451,7 +456,7 @@ def test_cluster_core_vram_pressure_falls_back_without_cooldown(
     b = post_cluster(c, x, k=5).json()
     m = b["meta"]
     assert m["backend"] == "cpu" and m["fallback_reason"] == "gpu_vram"
-    assert m["engine"] == "faiss.contrib.e_means.NumpyEmeans" and "quantizer" not in m
+    assert m["engine"] == core_cpu_engine_label() and "quantizer" not in m
     assert_cpu_answer(b, x, 5)
     post_cluster(c, x, k=5)
     assert len(calls) == 2  # no cooldown: the GPU is tried again
@@ -481,6 +486,18 @@ def test_core_stock_gpu_engine_label_format():
     label = _backend.gpu_engine_source("faiss")
     assert label == f"faiss.contrib.e_means (faiss {importlib.metadata.version('faiss-cpu')})"
     assert label == core_engine_label(None)
+
+
+def test_core_cpu_engine_label_format():
+    """The CPU engine label emeans-core reports, and core_cpu_engine_label (what meta.engine must
+    equal), match, so a change of format in a new pinned core fails here."""
+    assert emeans_core.backend_info(include_gpu=False)["cpu_engine"] == core_cpu_engine_label()
+    x = np.random.default_rng(1).standard_normal((40, 8)).astype(np.float32)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    out = emeans_core.fit(
+        x, 3, device="cpu", spherical=True, init="sample", nepochs=1, seed=1, unused_threshold=0.1
+    )
+    assert out.info["engine"] == core_cpu_engine_label()
 
 
 @pytest.mark.parametrize("engine", [None, "faiss"])

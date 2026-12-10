@@ -86,13 +86,9 @@ async def cluster_route(body: ClusterIn, request: Request) -> dict:
         res.train_ms,
     )
     ev = engine_versions(s)
-    if backend != "cpu":
-        engine_name = res.engine
-    else:
-        engine_name = "faiss.contrib.e_means.NumpyEmeans" if res.trained else "none"
     meta = {
         "backend": backend,
-        "engine": engine_name,
+        "engine": res.engine,
         "trained": res.trained,
         "spherical": True,
         "seed": body.seed,
