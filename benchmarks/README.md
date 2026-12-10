@@ -306,9 +306,11 @@ Inertia per point is within 0.005 of the CPU e-means in every cell with N >= 10k
 0.15713 against 0.15687 at N = 1M, k = 20,000), so the speed is not bought with quality. At
 N = 1M, k = 20,000 the centered BF16 cast is 7.25x faster than FP32 on the same GPU; at smaller
 sizes the two are close. Peak VRAM was 4.14 GB (centered BF16) and 3.87 GB (FP32) at N = 1M,
-k = 20,000. A cold sidecar process pays more on its first call: its first `/cluster` at
-n = 20,000, k = 400 took 4,046 ms with an empty Triton cache (see "Sidecar measurements (v1.1)" in
-RESULTS.md; not a benchmark number).
+k = 20,000. This peak covers the whole `emeans_core.fit` call, including its FP32 labelling pass
+over every row; the v1.0 peak in RESULTS.md covered the upload and the training only, so the two
+peaks do not measure the same work. A cold sidecar process pays more on its first call: its
+first `/cluster` at n = 20,000, k = 400 took 4,046 ms with an empty Triton cache (see "Sidecar
+measurements (v1.1)" in RESULTS.md; not a benchmark number).
 
 **Exact dedup (the sidecar's `dedup_exact_gpu_report` against `dedup_exact`, both on emeans-core,
 threshold 0.95).** 18 cells (9 sizes x d = 384 and 768); the kept list and dropped map were
