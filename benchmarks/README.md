@@ -112,11 +112,15 @@ uv run --frozen python report.py \
 | `emeans_core_gpu_bf16c` | e-means (emeans-core, GPU, centered BF16) | 5 epochs | same `fit` arguments with `device="gpu", precision="bf16-centered", cpu_fallback=False` |
 | `emeans_core_gpu_fp32` | e-means (emeans-core, GPU, FP32) | 5 epochs | same with `precision="fp32"` |
 
-- The GPU engines allow no fallback: a fit that emeans-core ran on the CPU, in another precision,
-  or on an engine that emeans-core does not report as emeans-rocm (its `info["engine"]` must start
-  with `emeans-rocm`) raises `GpuFallbackRefused`, and the cell is recorded as `error`, never as a
-  GPU row. This is why a machine without emeans-rocm shows `error (GpuFallbackRefused)` in the GPU
-  rows.
+- The GPU engines (and the block-gpu stage of `gpu_recall.py`, same rule from
+  `engines.require_rocm_engine`) allow no fallback: a fit that emeans-core ran on the CPU, in
+  another precision, on another engine than emeans-rocm (its `info["engine"]` must be exactly
+  `emeans-rocm` followed by its version or by `(source checkout)`), or on another rung than
+  `rocm-triton` (emeans-core's `native` and `native-stock` rungs are refused) raises
+  `GpuFallbackRefused` and the cell is recorded as `error`, never as a GPU row (`gpu_recall.py`
+  exits 3 and writes nothing for that variant). On a machine with a GPU but without a supported
+  emeans-rocm the GPU rows show `error (GpuFallbackRefused)`; machines without torch or without a
+  usable GPU record other error names.
 - The "Engine source" column of the tables is the e-means engine that emeans-core reports for each
   run (`extras.engine` in the records), shortened, for example with the `NumpyEmeans` suffix
   dropped. When the repeats of a cell ran on different engines, the distinct engines are joined

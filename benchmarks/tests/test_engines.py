@@ -199,19 +199,37 @@ def test_gpu_key_refuses_missing_engine(monkeypatch):
         )
 
 
-def test_gpu_key_accepts_rocm_engine_on_native_rung(monkeypatch):
-    _fake_gpu(monkeypatch, backend="gpu", precision="fp32", requested="fp32", rung="native")
-    res = engines.run_engine(
-        "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
-    )
-    assert res["extras"]["rung"] == "native"
+@pytest.mark.parametrize("rung", ["native", "native-stock", None])
+def test_gpu_key_refuses_rocm_engine_on_native_rung(monkeypatch, rung):
+    _fake_gpu(
+        monkeypatch, backend="gpu", precision="fp32", requested="fp32",
+        engine="emeans-rocm 0.2.16", rung=rung, rocm_version="0.2.16",
+    )  # fmt: skip
+    with pytest.raises(engines.GpuFallbackRefused, match="rung"):
+        engines.run_engine(
+            "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()
+        )
 
 
-@pytest.mark.parametrize("engine", ["emeans-rocm-fork 1.0", "emeans-rocmX"])
+def test_require_rocm_engine_accepts_core_labels():
+    engines.require_rocm_engine({"engine": "emeans-rocm 0.2.16", "rung": "rocm-triton"})
+    engines.require_rocm_engine({"engine": "emeans-rocm (source checkout)", "rung": "rocm-triton"})
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "emeans-rocm-fork 1.0",
+        "emeans-rocmX",
+        "emeans-rocm fork 1.0",
+        "emeans-rocm",
+        "emeans-rocm 0.2.16 extra",
+    ],
+)
 def test_gpu_key_refuses_lookalike_engine(monkeypatch, engine):
     _fake_gpu(
         monkeypatch, backend="gpu", precision="fp32", requested="fp32", engine=engine,
-        rung="native", rocm_version=None,
+        rung="rocm-triton", rocm_version=None,
     )  # fmt: skip
     with pytest.raises(engines.GpuFallbackRefused, match="engine"):
         engines.run_engine(
@@ -223,7 +241,7 @@ def test_gpu_key_accepts_rocm_source_checkout_engine(monkeypatch):
     label = "emeans-rocm (source checkout)"
     _fake_gpu(
         monkeypatch, backend="gpu", precision="fp32", requested="fp32", engine=label,
-        rung="native", rocm_version=None,
+        rung="rocm-triton", rocm_version=None,
     )  # fmt: skip
     res = engines.run_engine(
         "emeans_core_gpu_fp32", _unit_rows(), 10, seed=1, params=engines.default_params()

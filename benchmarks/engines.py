@@ -7,6 +7,7 @@ torch is imported lazily, for the GPU keys only, so the CPU environment never ne
 from __future__ import annotations
 
 import math
+import re
 import time
 
 import numpy as np
@@ -83,14 +84,32 @@ def _lloyd_faiss(x, k, seed, params):
 
 
 class GpuFallbackRefused(RuntimeError):
-    """A GPU engine whose fit ran on another backend, in another precision or on another engine
-    than emeans-rocm. cell.py records the class name only, so the cell reads
+    """A GPU engine whose fit ran on another backend, in another precision, on another engine
+    than emeans-rocm or on another rung than rocm-triton. cell.py records the class name only, so the cell reads
     `error (GpuFallbackRefused)` rather than a generic error."""
 
 
 GPU_PRECISION = {"emeans_core_gpu_bf16c": "bf16-centered", "emeans_core_gpu_fp32": "fp32"}
 QUANTIZER_NAME = {"bf16-centered": "bf16_centered", "fp32": "fp32"}
-ROCM_ENGINE_PREFIX = "emeans-rocm"
+# emeans-core's tuned emeans-rocm rung (its `_select.ROCM_TRITON_RUNG`), kept local because core
+# does not export it.
+ROCM_TRITON_RUNG = "rocm-triton"
+# Exact form of core's gpu_engine_source: f"emeans-rocm {version or '(source checkout)'}". Core
+# never emits a bare "emeans-rocm".
+ROCM_ENGINE_RE = re.compile(r"emeans-rocm (?:\d\S*|\(source checkout\))")
+
+
+def require_rocm_engine(info: dict) -> None:
+    """Refuse a fit that did not run on the tuned emeans-rocm path. A GPU benchmark row means
+    emeans-rocm on the rocm-triton rung: core's `native` rung runs emeans-rocm's PyTorch kernels
+    and its `native-stock` rung runs stock faiss, and neither is recorded as a GPU row. Used by
+    engines.py and gpu_recall.py."""
+    engine = info.get("engine")
+    if not (isinstance(engine, str) and ROCM_ENGINE_RE.fullmatch(engine)):
+        raise GpuFallbackRefused(f"engine mismatch: expected emeans-rocm, ran {engine!r}")
+    rung = info.get("rung")
+    if rung != ROCM_TRITON_RUNG:
+        raise GpuFallbackRefused(f"rung mismatch: expected {ROCM_TRITON_RUNG}, ran {rung!r}")
 
 
 def _emeans_core(x, k, seed, params, *, device, precision):
@@ -123,12 +142,7 @@ def _emeans_core(x, k, seed, params, *, device, precision):
             raise GpuFallbackRefused(
                 f"precision mismatch: requested {precision}, ran {out.precision}"
             )
-        engine = info.get("engine")
-        if not (
-            isinstance(engine, str)
-            and (engine == ROCM_ENGINE_PREFIX or engine.startswith(ROCM_ENGINE_PREFIX + " "))
-        ):
-            raise GpuFallbackRefused(f"engine mismatch: expected emeans-rocm, ran {engine!r}")
+        require_rocm_engine(info)
     extras = {
         "unused_threshold": params["unused_threshold"],
         "backend": out.backend,

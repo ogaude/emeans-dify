@@ -323,7 +323,8 @@ def test_recall_cpu_stage(recall_cpu_run):
     assert meta["drops"] == r["exact_drops"]
 
 
-def _patch_fit(monkeypatch, *, backend="gpu", precision=None):
+def _patch_fit(monkeypatch, *, backend="gpu", precision=None, engine="emeans-rocm 0.0.0",
+               rung="rocm-triton"):  # fmt: skip
     import emeans_core
 
     real = emeans_core.fit
@@ -340,9 +341,9 @@ def _patch_fit(monkeypatch, *, backend="gpu", precision=None):
             precision=precision or kw["precision"],
             info={
                 "train_ns": 2_000_000,
-                "rung": "rocm-triton",
+                "rung": rung,
                 "backend_detail": "gpu-triton",
-                "engine": "emeans-rocm 0.0.0",
+                "engine": engine,
                 "emeans_rocm_version": "0.0.0",
                 "memory_estimate_bytes": 456,
             },
@@ -396,6 +397,23 @@ def test_recall_block_gpu_then_score(recall_cpu_run, tmp_path, fake_torch, monke
 @pytest.mark.parametrize("kw", [{"backend": "cpu"}, {"precision": "fp16"}])
 def test_recall_block_gpu_refuses_fallback(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
                                            kw):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch, **kw)
+    args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]
+    assert gpu_recall.main(args) == 3
+    assert not list(cache.glob("block-*"))
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"engine": "faiss.contrib.e_means (faiss 1.16.0)", "rung": "native-stock"},
+        {"rung": "native"},
+        {"engine": "emeans-rocm fork 1.0"},
+    ],
+)
+def test_recall_block_gpu_refuses_wrong_engine(recall_cpu_run, tmp_path, fake_torch, monkeypatch,
+                                               kw):  # fmt: skip
     cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
     _patch_fit(monkeypatch, **kw)
     args = ["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]

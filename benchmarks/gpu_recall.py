@@ -41,6 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
+import engines
 import machine
 
 REPO = Path(__file__).resolve().parent.parent
@@ -357,6 +358,15 @@ def stage_block_gpu(args) -> int:
                 print(
                     f"error: base={base} {variant}: requested gpu/{precision}, ran "
                     f"{res.backend}/{res.precision}; stopping, nothing written for this variant",
+                    file=sys.stderr,
+                )
+                return 3
+            try:
+                engines.require_rocm_engine(res.info)
+            except engines.GpuFallbackRefused as exc:
+                print(
+                    f"error: base={base} {variant}: {exc}; stopping, "
+                    "nothing written for this variant",
                     file=sys.stderr,
                 )
                 return 3
