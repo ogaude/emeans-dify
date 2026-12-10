@@ -322,3 +322,12 @@ def test_v10_dify_record_refused(tmp_path):
     out = tmp_path / "R.md"
     assert report.main(["--in", str(a), "--v10-in", str(b), "--out", str(out)]) == 2
     assert not out.exists()
+
+
+def test_unparsable_line_is_named(tmp_path, capsys):
+    good = json.dumps(_rec("emeans_cpu", 500, "size50", 10, "skipped"))
+    path = tmp_path / "t.jsonl"
+    path.write_text(good + "\n" + '{"key": "trunc' + "\n" + good + "\n")
+    assert report.main(["--in", str(path), "--out", str(tmp_path / "R.md")]) == 2
+    assert f"{path}:2: not a JSON record" in capsys.readouterr().err
+    assert not (tmp_path / "R.md").exists()

@@ -176,8 +176,16 @@ def _record(base: int, meta: dict, variant: str, corpus_seed: int) -> dict:
 
 def _append(out: Path, rec: dict) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
+    # A run killed mid-write leaves a last line without its newline; end it first, so the new
+    # record is not glued onto it (the truncated line then stays the only unparsable one).
+    if out.is_file() and out.stat().st_size:
+        with out.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            torn = fh.read(1) != b"\n"
+    else:
+        torn = False
     with out.open("a") as fh:
-        fh.write(json.dumps(rec) + "\n")
+        fh.write(("\n" if torn else "") + json.dumps(rec) + "\n")
 
 
 def _drop_stale_blockings(cache: Path, base: int, sha256: str) -> None:

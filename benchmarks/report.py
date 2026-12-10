@@ -48,11 +48,19 @@ END = "<!-- bench:end -->"
 
 
 def load(paths: list[str]) -> list[dict]:
+    """Every record of the files; ValueError naming file and line on an unparsable line."""
     recs: list[dict] = []
     for p in paths:
-        for line in Path(p).read_text().splitlines():
-            if line.strip():
+        for lineno, line in enumerate(Path(p).read_text().splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
                 recs.append(json.loads(line))
+            except ValueError as exc:
+                raise ValueError(
+                    f"{p}:{lineno}: not a JSON record ({exc.msg}); a run killed mid-write leaves "
+                    "a truncated line: remove that line (run.py --resume runs its cell again)"
+                ) from None
     return recs
 
 
@@ -496,8 +504,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--v10-extra", default=None, help="markdown inserted after the v1.0 tables")
     args = p.parse_args(argv)
 
-    recs = load(args.inputs)
-    v10 = load(args.v10_in) if args.v10_in else None
+    try:
+        recs = load(args.inputs)
+        v10 = load(args.v10_in) if args.v10_in else None
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     for name, group in (("--in", recs), ("--v10-in", v10 or [])):
         bad = unknown_records(group)
         if bad:

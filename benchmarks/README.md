@@ -69,7 +69,8 @@ defaults match).
 Useful `run.py` flags: `--n` (default `50,500,10000,100000,1000000`), `--k-regimes size50,fixed100`,
 `--seed`, `--budget SECONDS`, `--repeats auto|N`, `--resume` (skip cells already in `--out`
 with status `ok`, `skipped` or `timeout`; `error` cells run again, the report shows the latest
-record per cell, and a truncated last line is ignored), `--tag`, `--python PATH` (interpreter used
+record per cell, and a truncated last line is ignored; `report.py` stops on that line and names
+it, so delete it before building the report), `--tag`, `--python PATH` (interpreter used
 for each cell), `--pre-cell CMD` (shell command run before every cell that trains, i.e. not for
 skipped or already-done cells; a non-zero exit aborts the run), `--pre-repeat CMD` and
 `--stop-on-error`:

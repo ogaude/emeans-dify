@@ -237,6 +237,15 @@ def test_dedup_gpu_side_refuses_record_without_decisions_sha(dedup_cpu_run, tmp_
     assert fake_torch.calls == []
 
 
+@pytest.mark.parametrize("mod", [gpu_dedup, gpu_recall])
+def test_append_after_truncated_line_keeps_both_records(tmp_path, mod):
+    out = tmp_path / "o.jsonl"
+    out.write_text('{"n": 1}\n{"n": 2, "d"')
+    mod._append(out, {"n": 3})
+    lines = out.read_text().splitlines()
+    assert lines == ['{"n": 1}', '{"n": 2, "d"', '{"n": 3}']
+
+
 # --- gpu_recall.py --------------------------------------------------------------------------
 
 

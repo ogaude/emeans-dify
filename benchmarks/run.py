@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -70,8 +71,16 @@ def _done_keys(path: Path) -> set[str]:
 
 def _append(path: Path, rec: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # A run killed mid-write leaves a last line without its newline; end it first, so the new
+    # record is not glued onto it (the truncated line then stays the only unparsable one).
+    if path.is_file() and path.stat().st_size:
+        with path.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            torn = fh.read(1) != b"\n"
+    else:
+        torn = False
     with path.open("a") as fh:
-        fh.write(json.dumps(rec) + "\n")
+        fh.write(("\n" if torn else "") + json.dumps(rec) + "\n")
 
 
 def _run_repeat(python: str, spec: dict, budget: float) -> dict:

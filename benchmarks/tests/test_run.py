@@ -192,3 +192,16 @@ def test_grid_continues_after_error_without_stop_on_error(tmp_path, monkeypatch)
     assert rc == 0
     recs = _read(out)
     assert [r["status"] for r in recs] == ["error", "error"]
+
+
+def test_append_after_truncated_line_keeps_both_records(tmp_path, capsys):
+    out = tmp_path / "o.jsonl"
+    key = run.cell_key("synthetic", "lloyd_faiss", 50, "fixed100", 100, 768, 1234)
+    out.write_text(json.dumps({"key": "a", "status": "ok"}) + "\n" + '{"key": "trunc')
+    run._append(out, {"key": key, "status": "ok"})
+    run._append(out, {"key": "c", "status": "ok"})
+    lines = out.read_text().splitlines()
+    assert lines[1] == '{"key": "trunc'
+    assert [json.loads(line)["key"] for line in lines[2:]] == [key, "c"]
+    assert run._done_keys(out) == {"a", key, "c"}
+    assert "unparsable line 2" in capsys.readouterr().err
