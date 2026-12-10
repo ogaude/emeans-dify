@@ -130,7 +130,7 @@ def test_dedup_gpu_side_compares_with_cpu_decisions(dedup_cpu_run, tmp_path, fak
         assert r["differing_rows"] == 0
         assert r["cpu_exact_s"] == c["cpu_exact_s"]
         assert r["cpu_drops"] == c["cpu_drops"] == r["gpu_drops"]
-        assert r["cpu_from"] == str(cpu_out)
+        assert r["cpu_from"] == cpu_out.name  # outside benchmarks/: the file name only
         assert r["check_devices"] == ["gpu"]
         assert r["gpu_peak_allocated_bytes"] == 111
         assert r["gpu_peak_reserved_bytes"] == 222
@@ -264,6 +264,16 @@ def test_atomic_write_syncs_and_cleans_up(tmp_path, mod, monkeypatch):
         mod._atomic_write(path, boom)
     assert path.read_bytes() == b"ok"
     assert _names(tmp_path) == ["f.bin"]
+
+
+def test_cpu_from_is_never_an_absolute_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(gpu_dedup.HERE)
+    assert (
+        gpu_dedup._portable_path("results/v1.1/dedup_cpu.jsonl") == "results/v1.1/dedup_cpu.jsonl"
+    )
+    inside = str(gpu_dedup.HERE / "results" / "x.jsonl")
+    assert gpu_dedup._portable_path(inside) == "results/x.jsonl"
+    assert gpu_dedup._portable_path(str(tmp_path / "home" / "c.jsonl")) == "c.jsonl"
 
 
 # --- gpu_recall.py --------------------------------------------------------------------------

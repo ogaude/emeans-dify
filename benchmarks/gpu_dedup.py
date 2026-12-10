@@ -44,6 +44,7 @@ SEED = 7
 NEIGHBOURS = 16
 CLUSTER_SIZE = 50
 HYBRID_MIN_N = 5000
+HERE = Path(__file__).resolve().parent
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -136,6 +137,16 @@ def _grid(args) -> list[tuple[int, int]]:
         for d in (int(v) for v in args.dims.split(","))
         for n in (int(v) for v in args.sizes.split(","))
     ]
+
+
+def _portable_path(path: str) -> str:
+    """`path` relative to benchmarks/ when it is inside it, else its file name only: a committed
+    record must not carry a local absolute path."""
+    p = Path(path).resolve()
+    try:
+        return p.relative_to(HERE).as_posix()
+    except ValueError:
+        return p.name
 
 
 def _append(out: Path, rec: dict) -> None:
@@ -342,7 +353,7 @@ def run_gpu(args) -> int:
             "gpu_peak_allocated_bytes": alloc,
             "gpu_peak_reserved_bytes": reserved,
             "check_devices": sorted(devices),
-            "cpu_from": args.cpu_ref,
+            "cpu_from": _portable_path(args.cpu_ref),
             "data_sha256": ref["data_sha256"],
             "decisions_sha256": ref["decisions_sha256"],
             "machine": info,
