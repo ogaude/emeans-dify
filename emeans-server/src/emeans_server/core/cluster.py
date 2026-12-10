@@ -34,7 +34,7 @@ class ClusterResult:
     # emeans-core's reported engine label ("none" when no e-means training ran). On the CPU path a
     # fit that reports none falls back to the CPU path's only engine (faiss-cpu NumpyEmeans, the
     # same format as emeans-core). On the GPU path it is emeans-core's label, or null if
-    # emeans-core omits it.
+    # emeans-core omits it or reports it empty.
     engine: str | None = None
     # Set by the GPU path only: the quantizer that ran.
     quantizer: str | None = None

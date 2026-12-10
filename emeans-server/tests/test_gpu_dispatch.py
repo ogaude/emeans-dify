@@ -349,11 +349,18 @@ def core_cpu_engine_label():
     return f"faiss-cpu {importlib.metadata.version('faiss-cpu')} NumpyEmeans"
 
 
-def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_version="0.2.16"):
+def fake_core_fit(
+    monkeypatch,
+    behavior=None,
+    precision="bf16-centered",
+    rocm_version="0.2.16",
+    engine_info=None,
+):
     """Replace emeans_core.fit for GPU calls only; CPU calls (the fallback) reach the real one.
 
     A GPU call returns a real FitOutput built from the CPU fit with the same arguments, or raises
-    `behavior`. cluster_gpu imports torch, so a torch stand-in goes into sys.modules.
+    `behavior`. `engine_info`, when given, replaces the "engine" entry of the reported info.
+    cluster_gpu imports torch, so a torch stand-in goes into sys.modules.
     """
     import sys
 
@@ -386,6 +393,9 @@ def fake_core_fit(monkeypatch, behavior=None, precision="bf16-centered", rocm_ve
             "rung": "rocm-triton",
             "engine": core_engine_label(rocm_version),
         }
+        if engine_info is not None:
+            info.pop("engine")
+            info.update(engine_info)
         return emeans_core.FitOutput(
             centroids=out.centroids,
             labels=out.labels,
@@ -536,6 +546,14 @@ def test_cluster_meta_engine_equals_core_info_engine(
     assert m["backend"] == "rocm"
     assert m["quantizer"] == quantizer
     assert m["engine"] == core_engine_label(rocm_version)
+
+
+@pytest.mark.parametrize("engine_info", [{"engine": ""}, {"engine": None}, {}])
+def test_cluster_meta_engine_null_when_core_label_empty(clustered, rocm, monkeypatch, engine_info):
+    fake_core_fit(monkeypatch, engine_info=engine_info)
+    m = post_cluster(client(), clustered(60, 8, 5), k=5).json()["meta"]
+    assert m["backend"] == "rocm"
+    assert m["engine"] is None
 
 
 def test_cluster_k_equals_n_never_calls_core_gpu(clustered, rocm, monkeypatch):

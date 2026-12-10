@@ -148,5 +148,5 @@ def _fit_on_core(x, k, seed, nepochs, unused_threshold, vram_fraction):
         assign_ms=out.info["assign_ns"] / 1e6,
         trained=True,
         quantizer="bf16_centered" if out.precision == "bf16-centered" else out.precision,
-        engine=out.info.get("engine"),
+        engine=out.info.get("engine") or None,
     )
