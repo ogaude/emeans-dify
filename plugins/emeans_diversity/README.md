@@ -21,7 +21,10 @@ Nothing leaves your infrastructure. e-means is Meta's spherical clustering metho
    Dify's Docker network, for example `http://emeans-server:8000`. Set `EMEANS_API_KEY`.
 2. Run an embedding endpoint reachable from the plugin daemon: an OpenAI-compatible server or
    Text Embeddings Inference (TEI).
-3. In Dify open Settings > Model Provider > **e-means Diversity Rerank**, add a model and fill in:
+3. Install **e-means Diversity Rerank** from its
+   [Dify Marketplace listing](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_marketplace).
+4. In Dify open Settings > Model Provider > **e-means Diversity Rerank**, add a model and fill in
+   the fields below (Dify's [model provider guide](https://docs.dify.ai/en/cloud/use-dify/workspace/model-providers?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_dify) shows where these settings live):
    - **Sidecar URL** and **Sidecar API key** (the value of `EMEANS_API_KEY`).
    - **Embedding protocol**: OpenAI-compatible (base URL including `/v1`; the plugin appends
      `/embeddings`, and an embedding model name is required) or TEI (bare server URL; the plugin
@@ -29,7 +32,7 @@ Nothing leaves your infrastructure. e-means is Meta's spherical clustering metho
    - Optional: embedding API key, query prefix and document prefix (for example `query: ` and
      `passage: ` for e5 models; prefixes only affect what is embedded, never the returned text),
      method (cluster or MMR), lambda, cluster count, fill strategy, timeout, max candidates.
-4. Saving the model checks the sidecar `/health` and embeds one test text. The error names the
+5. Saving the model checks the sidecar `/health` and embeds one test text. The error names the
    failing step (`configuration:`, `sidecar:`, `embedding endpoint:` or, when an upstream reranker
    is configured, `upstream rerank endpoint:`) and never echoes a key.
 

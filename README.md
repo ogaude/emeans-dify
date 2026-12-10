@@ -78,7 +78,7 @@ checkout of this repository.
 3. Install them in Dify. The simplest route is the Dify Marketplace (Plugins > Marketplace,
    search "e-means"):
    [e-means Tools](https://marketplace.dify.ai/plugin/ogaude/emeans_tools) and
-   [e-means Diversity Rerank](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity) are
+   [e-means Diversity Rerank](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_marketplace) are
    listed there, signed by Dify, so step 2 can be skipped. To install your own build instead, use
    Plugins > Install from local package. Dify's plugin daemon refuses unsigned packages by default.
    For local testing only, set `FORCE_VERIFYING_SIGNATURE=false` in `dify/docker/.env` and restart
@@ -90,7 +90,8 @@ checkout of this repository.
    for the versions listed there.
 
 4. Enter the credentials. For **e-means Tools**: Sidecar URL `http://emeans-server:8000` and the
-   API key. For the **e-means Diversity Rerank** model (Settings > Model Provider): the same
+   API key. For the **e-means Diversity Rerank** model (Settings > Model Provider, see Dify's
+   [model provider guide](https://docs.dify.ai/en/cloud/use-dify/workspace/model-providers?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_dify)): the same
    sidecar URL and key, plus an embedding endpoint (OpenAI-compatible, or Hugging Face TEI).
    Saving checks the sidecar's authenticated `/health` and gives an error that names the failing
    step without echoing a key.

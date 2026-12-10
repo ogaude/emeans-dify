@@ -83,7 +83,7 @@ une copie locale de ce dépôt.
 3. Installez-les dans Dify. Le plus simple est la Marketplace de Dify (Plugins > Marketplace,
    rechercher « e-means ») :
    [e-means Tools](https://marketplace.dify.ai/plugin/ogaude/emeans_tools) et
-   [e-means Diversity Rerank](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity) y sont
+   [e-means Diversity Rerank](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_marketplace) y sont
    publiés, signés par Dify, et l'étape 2 devient inutile. Pour installer votre propre build,
    passez par Plugins > Installer depuis un paquet local. Le démon de plugins de
    Dify refuse les paquets non signés par défaut. Pour des tests locaux uniquement, définissez
@@ -97,7 +97,8 @@ une copie locale de ce dépôt.
 
 4. Saisissez les identifiants. Pour **e-means Tools** : URL du sidecar
    `http://emeans-server:8000` et la clé d'API. Pour le modèle **e-means Diversity Rerank**
-   (Paramètres > Fournisseur de modèles) : la même URL et la même clé, plus un point d'accès
+   (Paramètres > Fournisseur de modèles, voir le
+   [guide des fournisseurs de modèles](https://docs.dify.ai/en/cloud/use-dify/workspace/model-providers?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_dify) de Dify) : la même URL et la même clé, plus un point d'accès
    d'embedding (compatible OpenAI, ou Hugging Face TEI). L'enregistrement vérifie le `/health`
    authentifié du sidecar et renvoie une erreur qui nomme l'étape en échec sans jamais afficher
    une clé.

@@ -16,11 +16,12 @@
 
 1. 在源代码仓库的 `emeans-server/` 目录中运行侧车服务，并将其接入 Dify 的 Docker 网络，例如 `http://emeans-server:8000`。设置 `EMEANS_API_KEY`。
 2. 运行一个插件守护进程（plugin daemon）可访问的嵌入服务：OpenAI 兼容服务器或 Text Embeddings Inference（TEI）。
-3. 在 Dify 中打开 设置 > 模型供应商 > **e-means 多样性重排**（e-means Diversity Rerank），添加一个模型并填写：
+3. 从 [Dify 插件市场页面](https://marketplace.dify.ai/plugin/ogaude/emeans_diversity?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_marketplace) 安装 **e-means 多样性重排**（e-means Diversity Rerank）。
+4. 在 Dify 中打开 设置 > 模型供应商 > **e-means 多样性重排**（e-means Diversity Rerank），添加一个模型并填写以下字段（这些设置的位置可参见 Dify 的[模型供应商指南](https://docs.dify.ai/en/cloud/use-dify/workspace/model-providers?utm_source=partner&utm_medium=partner_docs&utm_campaign=model_provider_docs_partner_2026q4&utm_content=ogaude_emeans_diversity_integration_v1_dify)）：
    - **侧车服务地址**（Sidecar URL）和 **侧车 API 密钥**（Sidecar API key，即 `EMEANS_API_KEY` 的值）。
    - **嵌入协议**（Embedding protocol）：OpenAI 兼容（基础地址需包含 `/v1`；插件会追加 `/embeddings`，且必须填写嵌入模型名称）或 TEI（服务器根地址；插件会追加 `/embed`）。
    - 可选：嵌入服务 API 密钥、查询前缀和文档前缀（例如 e5 模型使用 `query: ` 和 `passage: `；前缀只影响被嵌入的内容，不会改变返回的文本）、多样性方法（聚类或 MMR）、lambda、聚类数量、补位策略、超时、最大候选数。
-4. 保存模型时会检查侧车服务的 `/health` 并嵌入一条测试文本。错误信息会指明失败的步骤（`configuration:`、`sidecar:`、`embedding endpoint:`，或在配置了上游重排模型时为 `upstream rerank endpoint:`），且绝不会回显任何密钥。
+5. 保存模型时会检查侧车服务的 `/health` 并嵌入一条测试文本。错误信息会指明失败的步骤（`configuration:`、`sidecar:`、`embedding endpoint:`，或在配置了上游重排模型时为 `upstream rerank endpoint:`），且绝不会回显任何密钥。
 
 ## 所需凭据
 
