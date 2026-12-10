@@ -194,63 +194,63 @@ are noisy.
 
 **Cluster count k = ceil(N / 50)**
 
-| N | k | Engine | Iterations | Wall s (median) | Inertia per point | Status |
-|---:|---:|---|---:|---:|---:|---|
-| 50 | 1 | e-means (emeans-core, CPU) | 5 | 0.004 | 0.33292 | ok |
-| 50 | 1 | Lloyd's (scikit-learn) | 2 | 0.005 | 0.33292 | ok |
-| 50 | 1 | Lloyd's (faiss) | 25 | 0.002 | 0.33292 | ok |
-| 50 | 1 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.031 | 0.33292 | ok |
-| 50 | 1 | e-means (emeans-core, GPU, FP32) | 5 | 0.027 | 0.33292 | ok |
-| 500 | 10 | e-means (emeans-core, CPU) | 5 | 0.017 | 0.31808 | ok |
-| 500 | 10 | Lloyd's (scikit-learn) | 13 | 0.009 | 0.32104 | ok |
-| 500 | 10 | Lloyd's (faiss) | 25 | 0.001 | 0.32534 | ok |
-| 500 | 10 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.041 | 0.31743 | ok |
-| 500 | 10 | e-means (emeans-core, GPU, FP32) | 5 | 0.043 | 0.31733 | ok |
-| 10000 | 200 | e-means (emeans-core, CPU) | 5 | 0.513 | 0.18044 | ok |
-| 10000 | 200 | Lloyd's (scikit-learn) | 22 | 0.154 | 0.18953 | ok |
-| 10000 | 200 | Lloyd's (faiss) | 25 | 0.131 | 0.19263 | ok |
-| 10000 | 200 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.028 | 0.17593 | ok |
-| 10000 | 200 | e-means (emeans-core, GPU, FP32) | 5 | 0.024 | 0.17636 | ok |
-| 100000 | 2000 | e-means (emeans-core, CPU) | 5 | 8.829 | 0.15819 | ok |
-| 100000 | 2000 | Lloyd's (scikit-learn) | 15 | 6.045 | 0.15876 | ok |
-| 100000 | 2000 | Lloyd's (faiss) | 25 | 9.642 | 0.15885 | ok |
-| 100000 | 2000 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.358 | 0.15846 | ok |
-| 100000 | 2000 | e-means (emeans-core, GPU, FP32) | 5 | 0.549 | 0.15848 | ok |
-| 1000000 | 20000 | e-means (emeans-core, CPU) | 5 | 699.108 | 0.15687 | ok |
-| 1000000 | 20000 | Lloyd's (scikit-learn) | 20 | 816.037 | 0.15761 | ok |
-| 1000000 | 20000 | Lloyd's (faiss) | - | - | - | timeout > 1800 s |
-| 1000000 | 20000 | e-means (emeans-core, GPU, centered BF16) | 5 | 3.290 | 0.15713 | ok |
-| 1000000 | 20000 | e-means (emeans-core, GPU, FP32) | 5 | 23.843 | 0.15713 | ok |
+| N | k | Engine | Engine source | Iterations | Wall s (median) | Inertia per point | Status |
+|---:|---:|---|---|---:|---:|---:|---|
+| 50 | 1 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 0.004 | 0.33292 | ok |
+| 50 | 1 | Lloyd's (scikit-learn) | - | 2 | 0.005 | 0.33292 | ok |
+| 50 | 1 | Lloyd's (faiss) | - | 25 | 0.002 | 0.33292 | ok |
+| 50 | 1 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.031 | 0.33292 | ok |
+| 50 | 1 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.027 | 0.33292 | ok |
+| 500 | 10 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 0.017 | 0.31808 | ok |
+| 500 | 10 | Lloyd's (scikit-learn) | - | 13 | 0.009 | 0.32104 | ok |
+| 500 | 10 | Lloyd's (faiss) | - | 25 | 0.001 | 0.32534 | ok |
+| 500 | 10 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.041 | 0.31743 | ok |
+| 500 | 10 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.043 | 0.31733 | ok |
+| 10000 | 200 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 0.513 | 0.18044 | ok |
+| 10000 | 200 | Lloyd's (scikit-learn) | - | 22 | 0.154 | 0.18953 | ok |
+| 10000 | 200 | Lloyd's (faiss) | - | 25 | 0.131 | 0.19263 | ok |
+| 10000 | 200 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.028 | 0.17593 | ok |
+| 10000 | 200 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.024 | 0.17636 | ok |
+| 100000 | 2000 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 8.829 | 0.15819 | ok |
+| 100000 | 2000 | Lloyd's (scikit-learn) | - | 15 | 6.045 | 0.15876 | ok |
+| 100000 | 2000 | Lloyd's (faiss) | - | 25 | 9.642 | 0.15885 | ok |
+| 100000 | 2000 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.358 | 0.15846 | ok |
+| 100000 | 2000 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.549 | 0.15848 | ok |
+| 1000000 | 20000 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 699.108 | 0.15687 | ok |
+| 1000000 | 20000 | Lloyd's (scikit-learn) | - | 20 | 816.037 | 0.15761 | ok |
+| 1000000 | 20000 | Lloyd's (faiss) | - | - | - | - | timeout > 1800 s |
+| 1000000 | 20000 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 3.290 | 0.15713 | ok |
+| 1000000 | 20000 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 23.843 | 0.15713 | ok |
 
 **Cluster count k = 100**
 
-| N | k | Engine | Iterations | Wall s (median) | Inertia per point | Status |
-|---:|---:|---|---:|---:|---:|---|
-| 50 | 100 | e-means (emeans-core, CPU) | - | - | - | skipped (k >= N) |
-| 50 | 100 | Lloyd's (scikit-learn) | - | - | - | skipped (k >= N) |
-| 50 | 100 | Lloyd's (faiss) | - | - | - | skipped (k >= N) |
-| 50 | 100 | e-means (emeans-core, GPU, centered BF16) | - | - | - | skipped (k >= N) |
-| 50 | 100 | e-means (emeans-core, GPU, FP32) | - | - | - | skipped (k >= N) |
-| 500 | 100 | e-means (emeans-core, CPU) | 5 | 0.028 | 0.19725 | ok |
-| 500 | 100 | Lloyd's (scikit-learn) | 8 | 0.011 | 0.19526 | ok |
-| 500 | 100 | Lloyd's (faiss) | 25 | 0.005 | 0.20029 | ok |
-| 500 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.021 | 0.19745 | ok |
-| 500 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.021 | 0.19626 | ok |
-| 10000 | 100 | e-means (emeans-core, CPU) | 5 | 0.525 | 0.21802 | ok |
-| 10000 | 100 | Lloyd's (scikit-learn) | 25 | 0.108 | 0.22503 | ok |
-| 10000 | 100 | Lloyd's (faiss) | 25 | 0.144 | 0.23031 | ok |
-| 10000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.032 | 0.21971 | ok |
-| 10000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.021 | 0.21913 | ok |
-| 100000 | 100 | e-means (emeans-core, CPU) | 5 | 3.070 | 0.22184 | ok |
-| 100000 | 100 | Lloyd's (scikit-learn) | 25 | 1.170 | 0.22744 | ok |
-| 100000 | 100 | Lloyd's (faiss) | 25 | 2.571 | 0.23018 | ok |
-| 100000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.355 | 0.22316 | ok |
-| 100000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.285 | 0.22260 | ok |
-| 1000000 | 100 | e-means (emeans-core, CPU) | 5 | 27.677 | 0.22081 | ok |
-| 1000000 | 100 | Lloyd's (scikit-learn) | 25 | 19.931 | 0.22984 | ok |
-| 1000000 | 100 | Lloyd's (faiss) | 25 | 25.271 | 0.22693 | ok |
-| 1000000 | 100 | e-means (emeans-core, GPU, centered BF16) | 5 | 0.849 | 0.22067 | ok |
-| 1000000 | 100 | e-means (emeans-core, GPU, FP32) | 5 | 0.605 | 0.22052 | ok |
+| N | k | Engine | Engine source | Iterations | Wall s (median) | Inertia per point | Status |
+|---:|---:|---|---|---:|---:|---:|---|
+| 50 | 100 | e-means (emeans-core, CPU) | - | - | - | - | skipped (k >= N) |
+| 50 | 100 | Lloyd's (scikit-learn) | - | - | - | - | skipped (k >= N) |
+| 50 | 100 | Lloyd's (faiss) | - | - | - | - | skipped (k >= N) |
+| 50 | 100 | e-means (emeans-core, GPU, centered BF16) | - | - | - | - | skipped (k >= N) |
+| 50 | 100 | e-means (emeans-core, GPU, FP32) | - | - | - | - | skipped (k >= N) |
+| 500 | 100 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 0.028 | 0.19725 | ok |
+| 500 | 100 | Lloyd's (scikit-learn) | - | 8 | 0.011 | 0.19526 | ok |
+| 500 | 100 | Lloyd's (faiss) | - | 25 | 0.005 | 0.20029 | ok |
+| 500 | 100 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.021 | 0.19745 | ok |
+| 500 | 100 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.021 | 0.19626 | ok |
+| 10000 | 100 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 0.525 | 0.21802 | ok |
+| 10000 | 100 | Lloyd's (scikit-learn) | - | 25 | 0.108 | 0.22503 | ok |
+| 10000 | 100 | Lloyd's (faiss) | - | 25 | 0.144 | 0.23031 | ok |
+| 10000 | 100 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.032 | 0.21971 | ok |
+| 10000 | 100 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.021 | 0.21913 | ok |
+| 100000 | 100 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 3.070 | 0.22184 | ok |
+| 100000 | 100 | Lloyd's (scikit-learn) | - | 25 | 1.170 | 0.22744 | ok |
+| 100000 | 100 | Lloyd's (faiss) | - | 25 | 2.571 | 0.23018 | ok |
+| 100000 | 100 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.355 | 0.22316 | ok |
+| 100000 | 100 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.285 | 0.22260 | ok |
+| 1000000 | 100 | e-means (emeans-core, CPU) | faiss-cpu 1.16.0 | 5 | 27.677 | 0.22081 | ok |
+| 1000000 | 100 | Lloyd's (scikit-learn) | - | 25 | 19.931 | 0.22984 | ok |
+| 1000000 | 100 | Lloyd's (faiss) | - | 25 | 25.271 | 0.22693 | ok |
+| 1000000 | 100 | e-means (emeans-core, GPU, centered BF16) | emeans-rocm 0.2.16 | 5 | 0.849 | 0.22067 | ok |
+| 1000000 | 100 | e-means (emeans-core, GPU, FP32) | emeans-rocm 0.2.16 | 5 | 0.605 | 0.22052 | ok |
 <!-- bench:end -->
 
 Highlights from these tables:
