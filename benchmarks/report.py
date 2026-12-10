@@ -232,16 +232,20 @@ def _row(rec: dict) -> str:
     iters = str(rec["iterations"]) if ok else "-"
     wall = f"{rec['wall_s_median']:.3f}" if ok else "-"
     inertia = f"{rec['inertia_per_point']:.5f}" if ok else "-"
+    source = _engine_source(rec) if ok else "-"
     label = LABELS.get(rec["engine"], rec["engine"])
     return (
-        f"| {rec['n']} | {rec['k']} | {label} | {_engine_source(rec) if ok else '-'} | {iters} | {wall} | {inertia} | "
-        f"{_status_cell(rec)} |"
+        f"| {rec['n']} | {rec['k']} | {label} | {source} | {iters} | {wall} | "
+        f"{inertia} | {_status_cell(rec)} |"
     )
 
 
 def _table(recs: list[dict]) -> list[str]:
     head = [
-        "| N | k | Engine | Engine source | Iterations | Wall s (median) | Inertia per point | Status |",
+        (
+            "| N | k | Engine | Engine source | Iterations | Wall s (median) | "
+            "Inertia per point | Status |"
+        ),
         "|---:|---:|---|---|---:|---:|---:|---|",
     ]
 
