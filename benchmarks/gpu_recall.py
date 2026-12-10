@@ -17,6 +17,8 @@ Three stages, so the GPU process holds the GPU only for the GPU fits:
   (`core_gpu_bf16`, `core_gpu_bf16_centered`, `core_gpu_fp32`) and caches labels and centroids.
   A fit that ran on the CPU or in another precision stops the stage (exit 3) without writing.
 - `--stage score` (CPU only): dedup and recall for every cached GPU blocking; one record each.
+  It refuses (exit 2, nothing scored) a blocking whose `corpus_sha256` is not the corpus's, and
+  `--stage cpu` removes the blockings of a base whose corpus it regenerated differently.
 
 Cache layout (`--cache`, `<base>` being the --bases value; every file is written to a temporary
 name and renamed): `corpus-<base>.npz` (`x`, `pairs`) and `corpus-<base>.json` (n, n_pairs,
@@ -178,6 +180,35 @@ def _append(out: Path, rec: dict) -> None:
         fh.write(json.dumps(rec) + "\n")
 
 
+def _drop_stale_blockings(cache: Path, base: int, sha256: str) -> None:
+    """Remove cached GPU blockings of `base` that were fitted on another corpus."""
+    for variant in GPU_VARIANTS:
+        npz, js = block_paths(cache, base, variant)
+        stale = not js.is_file()
+        if js.is_file():
+            stale = json.loads(js.read_text()).get("corpus_sha256") != sha256
+        if stale:
+            js.unlink(missing_ok=True)  # the json first: a json means a complete pair
+            npz.unlink(missing_ok=True)
+
+
+def check_blockings(cache: Path, bases: list[int]) -> list[str]:
+    """Problems with the complete cached GPU blockings: fitted on another corpus, or wrong size."""
+    problems = []
+    for base in bases:
+        _cpath, jpath, _epath = corpus_paths(cache, base)
+        meta = json.loads(jpath.read_text())
+        for variant in GPU_VARIANTS:
+            npz, js = block_paths(cache, base, variant)
+            if not js.is_file() or not npz.is_file():
+                continue
+            if json.loads(js.read_text()).get("corpus_sha256") != meta.get("sha256"):
+                problems.append(f"base={base} {variant}: {js} was fitted on another corpus")
+            elif len(np.load(npz)["labels"]) != meta["n"]:
+                problems.append(f"base={base} {variant}: {npz} has not {meta['n']} labels")
+    return problems
+
+
 def stage_cpu(args) -> int:
     from emeans_server.core.cluster import cluster
     from emeans_server.core.dedup import dedup_exact
@@ -211,6 +242,7 @@ def stage_cpu(args) -> int:
             "versions": vers,
         }
         _save_json(jpath, meta)
+        _drop_stale_blockings(cache, base, meta["sha256"])
         print(
             f"n={len(x)} pairs={pairs} exact_drops={len(ed)} gen {gen_s:.0f}s exact {exact_s:.1f}s"
         )
@@ -352,6 +384,12 @@ def stage_score(args) -> int:
     problems = check_corpus(cache, bases, need_exact=True)
     if problems:
         return _refuse(problems, "nothing scored")
+    problems = check_blockings(cache, bases)
+    if problems:
+        for p in problems:
+            print(f"error: {p}", file=sys.stderr)
+        print("error: run --stage block-gpu again on this corpus; nothing scored", file=sys.stderr)
+        return 2
     info, vers = machine.machine_info(), machine.versions()
     for base in bases:
         cpath, jpath, epath = corpus_paths(cache, base)

@@ -369,3 +369,37 @@ def test_recall_score_ignores_npz_without_json(recall_cpu_run, tmp_path, fake_to
         "core_gpu_bf16",
         "core_gpu_bf16_centered",
     ]
+
+
+def test_recall_score_refuses_blocking_of_another_corpus(recall_cpu_run, tmp_path, fake_torch,
+                                                         monkeypatch, capsys):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert (
+        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
+    )
+    js = cache / f"block-{BASE}-core_gpu_bf16.json"
+    meta = json.loads(js.read_text())
+    meta["corpus_sha256"] = "0" * 64
+    js.write_text(json.dumps(meta))
+    out = tmp_path / "score.jsonl"
+    args = ["--stage", "score", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 2
+    assert "another corpus" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_recall_cpu_stage_drops_stale_blockings(recall_cpu_run, tmp_path, fake_torch,
+                                                monkeypatch):  # fmt: skip
+    cache = _copy_cache(recall_cpu_run[0], tmp_path / "cache")
+    _patch_fit(monkeypatch)
+    assert (
+        gpu_recall.main(["--stage", "block-gpu", "--bases", str(BASE), "--cache", str(cache)]) == 0
+    )
+    monkeypatch.undo()  # the CPU stage fits with the real emeans_core.fit
+    out = tmp_path / "cpu.jsonl"
+    args = ["--stage", "cpu", "--bases", str(BASE), "--cache", str(cache), "--out", str(out)]
+    assert gpu_recall.main(args) == 0  # same corpus: the blockings stay
+    assert len(list(cache.glob("block-*"))) == 2 * len(GPU_VARIANTS)
+    assert gpu_recall.main([*args, "--corpus-seed", "1"]) == 0
+    assert not list(cache.glob("block-*"))
