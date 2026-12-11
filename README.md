@@ -2,8 +2,9 @@
 
 Français: [README.fr.md](README.fr.md)
 
-**emeans-dify** brings e-means to [Dify](https://dify.ai). e-means is a spherical clustering
-algorithm from Meta FAIR ([paper](https://arxiv.org/abs/2611.09501)). This repository adds three
+**emeans-dify** brings e-means to [Dify](https://dify.ai). e-means is Meta FAIR's mini-batch k-means
+([paper](https://arxiv.org/abs/2611.09501)), shipped in faiss as `contrib/e_means`.
+This repository adds three
 things to a Dify workspace: tools that deduplicate and cluster chunks in knowledge pipelines
 (`plugins/emeans_tools`), a rerank model that keeps retrieval results covering different
 subtopics (`plugins/emeans_diversity`), and a sidecar service that does the vector math
@@ -13,6 +14,9 @@ knowledge base (`examples/dedup_knowledge_base.py`).
 Your data stays on your infrastructure. The sidecar receives vectors only; text goes only to the
 embedding endpoints (and the optional upstream rerank model) you configure yourself. The Dify plugins are thin HTTP clients with no torch,
 numpy or ROCm inside.
+
+Status: v1.1.1 ([CHANGELOG](CHANGELOG.md)). See also my other
+[e-means repositories](https://github.com/ogaude?tab=repositories&q=e-means).
 
 ## Architecture
 

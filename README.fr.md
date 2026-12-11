@@ -2,8 +2,9 @@
 
 English: [README.md](README.md)
 
-**emeans-dify** apporte e-means à [Dify](https://dify.ai). e-means est un algorithme de
-clustering sphérique de Meta FAIR ([article](https://arxiv.org/abs/2611.09501)). Ce dépôt ajoute
+**emeans-dify** apporte e-means à [Dify](https://dify.ai). e-means est le k-means par
+mini-lots de Meta FAIR ([article](https://arxiv.org/abs/2611.09501)), fourni dans faiss sous
+`contrib/e_means`. Ce dépôt ajoute
 trois éléments à un espace de travail Dify : des outils qui dédupliquent et regroupent les chunks
 dans les pipelines de connaissances (`plugins/emeans_tools`), un modèle de rerank qui garde des
 résultats de recherche couvrant des sous-sujets différents (`plugins/emeans_diversity`), et un
@@ -15,6 +16,9 @@ Vos données restent sur votre infrastructure. Le sidecar ne reçoit que des vec
 va uniquement vers les points d'accès d'embedding (et le modèle de rerank amont optionnel) que vous
 configurez vous-même. Les plugins Dify
 sont de fins clients HTTP, sans torch, numpy ni ROCm à l'intérieur.
+
+Statut : v1.1.1 ([CHANGELOG](CHANGELOG.md)). Voir aussi mes autres
+[dépôts e-means](https://github.com/ogaude?tab=repositories&q=e-means).
 
 ## Architecture
 
