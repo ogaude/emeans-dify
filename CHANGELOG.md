@@ -10,6 +10,7 @@
 - The sidecar runs e-means through emeans-core on CPU and GPU: faiss-cpu `NumpyEmeans` on the
   CPU, emeans-rocm through emeans-core on the GPU, or emeans-core's stock GPU e-means.
 - Sidecar version 0.2.0.
+- Exact `/dedup` at threshold 1.0 now drops every exact copy, on CPU and GPU; v1.0 could keep some.
 - `meta.engine` (from `/cluster`) is now emeans-core's own engine label on CPU and GPU.
   Clients matching the old strings must update. Old -> new:
   - `"faiss.contrib.e_means.NumpyEmeans"` -> `"faiss-cpu <version> NumpyEmeans"`
