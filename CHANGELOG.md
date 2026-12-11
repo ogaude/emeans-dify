@@ -1,11 +1,11 @@
 # Changelog
 
-## v1.1.1 (unreleased)
+## v1.1.1 (2026-12-11)
 
 - The sidecar locks emeans-core 0.2.6 (was 0.2.5).
 - Sidecar version 0.2.1.
 
-## v1.1 (unreleased)
+## v1.1 (2026-12-10)
 
 - The sidecar runs e-means through emeans-core on CPU and GPU: faiss-cpu `NumpyEmeans` on the
   CPU, emeans-rocm through emeans-core on the GPU, or emeans-core's stock GPU e-means.
